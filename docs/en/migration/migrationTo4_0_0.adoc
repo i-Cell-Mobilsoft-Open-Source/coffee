@@ -2,6 +2,14 @@
 
 == Changes
 
+== dependencies
+
+* upgraded dependencies:
+** gson 2.13.1 -> 2.15.0
+
+.Migration
+Changes do not result in migration work, backwards compatible.
+
 === Default eviction action
 
 `coffee-rest` provides a default `@ApplicationScoped` CDI `EvictAction` extending `AbstractEvictAction`.
@@ -71,6 +79,7 @@ which remains in the `coffee-tool` module.
 It remains available when compiling and testing `coffee-tool`, but is no longer added automatically
 to a consuming application's classpath through this dependency.
 Other dependencies, such as `coffee-module-redis` or `coffee-module-mongodb`, may still bring in Gson.
+* optimized java.time gson converters
 
 .Migration
 The previous Gson-based methods, including the already deprecated methods, have been removed from `JsonUtil`.

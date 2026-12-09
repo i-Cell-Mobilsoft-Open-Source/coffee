@@ -2,6 +2,14 @@
 
 == Változások
 
+== dependencies
+
+* upgrade-elt függőségek:
+** gson 2.13.1 -> 2.15.0
+
+.Migration
+A változtatások nem eredményeznek átállási munkálatokat, visszafelé kompatibilis.
+
 === Alapértelmezett evict action
 
 A `coffee-rest` alapértelmezett `@ApplicationScoped` CDI `EvictAction` beant biztosít az `AbstractEvictAction` leszármazottjaként.
@@ -72,6 +80,7 @@ A projektekben az importokat frissíteni kell:
 A `coffee-tool` fordításához és tesztjeihez továbbra is elérhető, de ezen a függőségen keresztül
 nem kerül automatikusan a felhasználó alkalmazás classpathjára.
 Más függőség, például a `coffee-module-redis` vagy a `coffee-module-mongodb`, továbbra is behozhatja a Gsont.
+* java.time gson converter-erek optimalizálva lettek
 
 .Migration
 A korábbi Gson-alapú metódusok, köztük a már deprecated metódusok, eltűntek a `JsonUtil` osztályból.
