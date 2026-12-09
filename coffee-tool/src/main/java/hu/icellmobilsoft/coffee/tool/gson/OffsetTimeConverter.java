@@ -53,7 +53,6 @@ public class OffsetTimeConverter implements JsonSerializer<OffsetTime>, JsonDese
         super();
     }
 
-    /** {@inheritDoc} */
     @Override
     public OffsetTime deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
         String value = json.getAsString();
@@ -66,12 +65,11 @@ public class OffsetTimeConverter implements JsonSerializer<OffsetTime>, JsonDese
         }
     }
 
-    /** {@inheritDoc} */
     @Override
     public JsonElement serialize(OffsetTime src, Type typeOfSrc, JsonSerializationContext context) {
         try {
-            Object marshalled = DatePrintUtil.isoOffsetTime(src);
-            return new JsonPrimitive((String) marshalled);
+            String marshalled = DatePrintUtil.isoOffsetTime(src);
+            return new JsonPrimitive(marshalled);
         } catch (Exception e) {
             String msg = MessageFormat.format("Could not serialize src:[{0}]!", src);
             LOGGER.error(msg, e);
