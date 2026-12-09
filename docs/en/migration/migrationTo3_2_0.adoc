@@ -1,3 +1,18 @@
 = v3.2.0
 
 == Changes
+
+== dependencies
+
+* upgraded dependencies:
+** gson 2.13.1 -> 2.15.0
+
+.Migration
+Changes do not result in migration work, backwards compatible.
+
+== coffee-tool
+
+* optimized java.time gson converters
+
+.Migration
+Changes do not result in migration work, backwards compatible.

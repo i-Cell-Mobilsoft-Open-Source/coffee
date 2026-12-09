@@ -1,3 +1,19 @@
 = v3.2.0
 
 == Változások
+
+
+== dependencies
+
+* upgrade-elt függőségek:
+** gson 2.13.1 -> 2.15.0
+
+.Migration
+A változtatások nem eredményeznek átállási munkálatokat, visszafelé kompatibilis.
+
+== coffee-tool
+
+* java.time gson converter-erek optimalizálva lettek
+
+.Migration
+A változtatások nem eredményeznek átállási munkálatokat, visszafelé kompatibilis.
