@@ -121,21 +121,25 @@ public class DefaultLoggerClientRequestFilter implements ClientRequestFilter {
      *             exception
      */
     protected String logEntity(ClientRequestContext requestContext) throws IOException {
-        StringBuilder msg = new StringBuilder();
         Object entity = requestContext.getEntity();
         MediaType mediaType = requestContext.getMediaType();
         if (entity != null) {
-            msg.append(
-                    requestResponseLogger.printEntity(entity, RestLoggerUtil.getMaxEntityLogSize(requestContext, LogSpecifierTarget.CLIENT_REQUEST),
-                            RequestResponseLogger.REQUEST_PREFIX, true, mediaType));
+            return requestResponseLogger.printEntity(
+                    entity,
+                    RestLoggerUtil.getMaxEntityLogSize(requestContext, LogSpecifierTarget.CLIENT_REQUEST),
+                    RequestResponseLogger.REQUEST_PREFIX,
+                    true,
+                    mediaType);
         } else {
             OutputStreamCopier osc = new OutputStreamCopier(requestContext.getEntityStream());
             requestContext.setEntityStream(osc);
             String requestText = new String(osc.getCopy(), StandardCharsets.UTF_8);
-            msg.append(requestResponseLogger.printEntity(requestText,
-                    RestLoggerUtil.getMaxEntityLogSize(requestContext, LogSpecifierTarget.CLIENT_REQUEST), RequestResponseLogger.REQUEST_PREFIX, true,
-                    mediaType));
+            return requestResponseLogger.printEntity(
+                    requestText,
+                    RestLoggerUtil.getMaxEntityLogSize(requestContext, LogSpecifierTarget.CLIENT_REQUEST),
+                    RequestResponseLogger.REQUEST_PREFIX,
+                    true,
+                    mediaType);
         }
-        return msg.toString();
     }
 }

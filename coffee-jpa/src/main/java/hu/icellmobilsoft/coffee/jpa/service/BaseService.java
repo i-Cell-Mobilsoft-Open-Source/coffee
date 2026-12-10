@@ -1916,15 +1916,21 @@ public class BaseService<T> {
      * @return method info e.g. " getCustomerInfoByUserId(userId: [{0}])"
      */
     protected String getCalledMethodWithParamsBase(String methodName, String... paramNames) {
-        StringBuilder methodInfo = new StringBuilder(" ").append(getOriginalClassName()).append(".").append(methodName).append("(");
+        String originalClassName = getOriginalClassName();
+        if (paramNames == null) {
+            return " " + originalClassName + "." + methodName + "(";
+        }
+        StringBuilder methodInfo = new StringBuilder(originalClassName.length() + methodName.length() + paramNames.length * 16).append(" ")
+                .append(originalClassName)
+                .append(".")
+                .append(methodName)
+                .append("(");
         int index = 0;
-        if (paramNames != null) {
-            for (String paramName : paramNames) {
-                if (index > 0) {
-                    methodInfo.append(", ");
-                }
-                methodInfo.append(paramName).append(": [{").append(index++).append("}]");
+        for (String paramName : paramNames) {
+            if (index > 0) {
+                methodInfo.append(", ");
             }
+            methodInfo.append(paramName).append(": [{").append(index++).append("}]");
         }
         return methodInfo.toString();
     }

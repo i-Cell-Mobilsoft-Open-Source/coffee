@@ -399,7 +399,6 @@ public class RequestResponseLogger {
         if (entity == null) {
             return null;
         }
-        StringBuilder sb = new StringBuilder();
         String entityText;
         if (entity instanceof String) {
             entityText = (String) entity;
@@ -416,8 +415,7 @@ public class RequestResponseLogger {
             entityText = StringHelper.maskValueInXmlJson(entityText);
         }
 
-        sb.append(prefix).append("entity: [").append(entityText).append("]\n");
-        return sb.toString();
+        return prefix + "entity: [" + entityText + "]\n";
     }
 
     /**

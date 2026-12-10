@@ -335,7 +335,12 @@ public abstract class BaseRestService {
      * @return e.g. " getCustomerInfoByUserId(userId: [{0}]"
      */
     protected String getCalledMethodWithParamsBase(String methodName, String... paramNames) {
-        StringBuilder methodInfo = new StringBuilder(" ").append(getOriginalClassName()).append(".").append(methodName).append("(");
+        String originalClassName = getOriginalClassName();
+        StringBuilder methodInfo = new StringBuilder(originalClassName.length() + methodName.length() + paramNames.length * 16).append(" ")
+                .append(originalClassName)
+                .append(".")
+                .append(methodName)
+                .append("(");
         int index = 0;
         for (String paramName : paramNames) {
             if (index > 0) {
