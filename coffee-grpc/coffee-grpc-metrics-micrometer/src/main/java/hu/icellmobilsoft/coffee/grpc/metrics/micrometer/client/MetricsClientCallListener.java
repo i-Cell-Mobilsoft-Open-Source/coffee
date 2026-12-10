@@ -19,9 +19,6 @@
  */
 package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.client;
 
-import java.time.Duration;
-import java.time.LocalDateTime;
-
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle.MetricsBundle;
 import io.grpc.ClientCall.Listener;
 import io.grpc.ForwardingClientCallListener.SimpleForwardingClientCallListener;
@@ -58,7 +55,7 @@ public class MetricsClientCallListener<ReqT> extends SimpleForwardingClientCallL
 
     @Override
     public void onClose(Status status, Metadata trailers) {
-        metricBundle.getTimerCodeFunction().apply(status.getCode()).record(Duration.between(metricBundle.getStartTime(), LocalDateTime.now()));
+        metricBundle.recordDuration(status.getCode());
         super.onClose(status, trailers);
     }
 

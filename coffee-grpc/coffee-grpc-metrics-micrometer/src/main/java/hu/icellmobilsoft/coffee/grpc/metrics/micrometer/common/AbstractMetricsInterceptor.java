@@ -22,7 +22,8 @@ package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.common;
 import java.time.LocalDateTime;
 import java.util.List;
 
-import jakarta.enterprise.inject.spi.CDI;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
 
 import hu.icellmobilsoft.coffee.grpc.metrics.api.constants.IGrpcMetricConstant;
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle.MetricsBundle;
@@ -43,6 +44,9 @@ import io.micrometer.core.instrument.Timer.Builder;
  */
 public abstract class AbstractMetricsInterceptor {
 
+    @Inject
+    private Instance<MeterRegistry> meterRegistries;
+
     /**
      * Default constructor, constructs a new object.
      */
@@ -57,12 +61,16 @@ public abstract class AbstractMetricsInterceptor {
      *            to fill metric data
      * @return created MetricBundle with microprofile metric data
      */
+    @SuppressWarnings("deprecation")
     protected MetricsBundle createMetricBundle(MethodDescriptor<?, ?> methodDescriptor) {
         MetricsBundle metricBundle = new MetricsBundle();
+        // kept for callers of the deprecated getStartTime(); the duration is measured by the timer sample
         metricBundle.setStartTime(LocalDateTime.now());
 
         // microprofile metric
-        MeterRegistry meterRegistry = CDI.current().select(MeterRegistry.class).get();
+        MeterRegistry meterRegistry = meterRegistries.get();
+        // monotonic clock of the registry, stopped with the final status code
+        metricBundle.setTimerSample(Timer.start(meterRegistry));
 
         Tag method = Tag.of(IGrpcMetricConstant.Tag.TAG_METHOD, methodDescriptor.getBareMethodName());
         Tag methodType = Tag.of(IGrpcMetricConstant.Tag.TAG_METHOD_TYPE, methodDescriptor.getType().name());

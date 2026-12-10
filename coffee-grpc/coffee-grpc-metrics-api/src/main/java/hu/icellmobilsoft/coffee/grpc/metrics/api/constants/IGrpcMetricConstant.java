@@ -39,7 +39,8 @@ public interface IGrpcMetricConstant {
          */
         String METADATA_NAME_REQUEST_RECEIVED = "coffee_grpc_server_requests_received_messages";
         /**
-         * Metric key of Coffee gRPC server communication: Count of sent responses
+         * Metric key of Coffee gRPC server communication: Count of response messages passed on to be sent (since 4.0.0; earlier one per closed
+         * call)
          */
         String METADATA_NAME_RESPONSE_SENT = "coffee_grpc_server_responses_sent_messages";
         /**
