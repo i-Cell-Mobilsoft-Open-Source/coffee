@@ -89,6 +89,29 @@ public class StatusResponse {
         return new StatusResponse(statusProto, cause);
     }
 
+    private StatusResponse(Status status, Metadata metadata) {
+        this.status = status;
+        this.metadata = metadata;
+    }
+
+    /**
+     * Creates a {@link StatusResponse} from an existing {@link Status} and its trailers, unchanged. Used to pass a
+     * {@link io.grpc.StatusException} or {@link io.grpc.StatusRuntimeException} through without exception mapping.
+     *
+     * @param status
+     *            the gRPC status to pass through, not null
+     * @param trailers
+     *            the trailers of the status; {@code null} means no trailers (an empty {@link Metadata})
+     * @return the {@link StatusResponse} with the given status and trailers
+     * @since 4.0.0
+     */
+    public static StatusResponse of(Status status, Metadata trailers) {
+        if (status == null) {
+            throw new IllegalArgumentException("status is null");
+        }
+        return new StatusResponse(status, trailers == null ? new Metadata() : trailers);
+    }
+
     private static Metadata toMetadata(com.google.rpc.Status statusProto) {
         Metadata metadata = new Metadata();
         metadata.put(STATUS_DETAILS_KEY, statusProto);
