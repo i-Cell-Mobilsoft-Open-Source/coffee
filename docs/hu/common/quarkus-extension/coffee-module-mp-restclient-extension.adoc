@@ -5,7 +5,7 @@ Modul célja hogyha quarkusban van használva a coffee-module-mp-rest-client, ak
 
 A Quarkus nem támogatja az Extension-öket, ahogy a FaultyType enum osztályok össze vannak szedve a modulban, így ezt Quarkus Extensionben kell megoldani.
 
-NOTE: jelenleg a Quarkus 3.2.x verziója van használva az extensionökben.
+NOTE: jelenleg a Quarkus 3.40.2 verziója van használva az extensionökben.
 
 A modul használata annyi, hogy a dependency-k közt nem a coffee-module-mp-rest-client-et kell használni, hanem az extensiont ami tartalmazza a modult is.
 

@@ -8,8 +8,18 @@ The purpose of this module is to support gRPC communication and handling.
 - In order for the native *macOS ARM64* build to work, you need to install the native protoc-gen-grpc-java:
 
   brew install protoc-gen-grpc-java[@version]
-    
+
 ====
+
+Runtime artifacts:
+
+[cols="1,2",options="header"]
+|===
+|Runtime |Artifact
+|WildFly server |`hu.icellmobilsoft.coffee:coffee-grpc-wildfly-server` (see <<common_core_coffee-grpc_wildfly-server,coffee-grpc-wildfly-server>>)
+|WildFly client |`hu.icellmobilsoft.coffee:coffee-grpc-wildfly-client` (see <<common_core_coffee-grpc_wildfly-client,gRPC client>>)
+|Quarkus server and client |`hu.icellmobilsoft.coffee.quarkus:coffee-grpc-extension` (see <<common_core_coffee-grpc_quarkus,Quarkus extension>>)
+|===
 
 == coffee-grpc-api
 A collector for general gRPC handling of the Coff:ee API (annotations, version, ...).
@@ -19,6 +29,80 @@ A collector for general Protobuf and gRPC classes. It includes exception handlin
 
 .ExceptionMapper and ExceptionHandler
 A generic ExceptionMapper interface following the JAX-RS pattern. It allows converting a specific Exception type to a gRPC Status using the capabilities provided by CDI.
+
+`ExceptionHandler` is an `@ApplicationScoped` CDI bean (inject it; the static `getInstance()` was removed in 4.0.0).
+
+* The mappers of the closest exception superclass are tried first; within one level the lowest `@Priority` first, equal priorities by bean class name.
+* A mapper that returns `null` passes the exception to the next mapper.
+* Known wrappers (`GrpcRuntimeExceptionWrapper`, `IBaseExceptionWrapper`) are unwrapped with a bounded depth.
+* `StatusException` and `StatusRuntimeException` pass through with status and trailers unchanged (trusted pass-through, not sanitized).
+* No mapper, or a failing mapper, results in `INTERNAL`.
+
+== coffee-grpc-core
+Runtime-independent gRPC core (since 4.0.0), used by the WildFly and Quarkus integrations. It depends on `coffee-grpc-api`, `coffee-grpc-base`, `coffee-cdi`, `coffee-dto-impl` and `coffee-module-localization`; it has no `coffee-rest`, RESTEasy or Netty dependency.
+
+* `hu.icellmobilsoft.coffee.grpc.core.exception.mapper`: the Coffee exception mappers (`GrpcGeneralExceptionMapper`, `GrpcBaseExceptionMapper`) and the error code translator (`IGrpcExceptionTranslator`, `DefaultGrpcExceptionTranslator`).
+* `hu.icellmobilsoft.coffee.grpc.core.interceptor.CoffeeErrorServerInterceptor`: maps a failure of the service call (`startCall`, listener callbacks, a non-status `onError`) through `ExceptionHandler` exactly once, with the request headers and `io.grpc.Context` captured at call start. A call that is already closed or cancelled is not mapped again.
+* `hu.icellmobilsoft.coffee.grpc.core.exception.CoffeeUnmappedException`: for a service that calls `onError` itself. `responseObserver.onError(Status.UNKNOWN.withCause(new CoffeeUnmappedException(e)).asRuntimeException())` sends `e` through the Coffee mappers, unless `e` is itself a `StatusRuntimeException` or `StatusException` (that is still passed through; convert it first, see <<common_core_coffee-grpc_passthrough,Downstream status pass-through>>). The marker does not expose `e` in its cause chain, so a status exception deeper in the cause chain of `e` is not forwarded.
+* `hu.icellmobilsoft.coffee.grpc.core.client.GrpcClientWrapper` and `hu.icellmobilsoft.coffee.grpc.core.client.exception.GrpcClientResponseException`: client call wrapper and its exception. The downstream status and trailers are available from `getDownstreamStatus()` and `getDownstreamTrailers()`; they are not in the cause chain.
+* `hu.icellmobilsoft.coffee.grpc.core.context`: the `GrpcContextPropagator` SPI, `Scope`, `GrpcContextAttacher` and the built-in `SessionIdPropagator` and `LanguagePropagator` (`@ApplicationScoped` CDI beans).
+* `CoffeeContextServerInterceptor`, `CoffeeContextClientInterceptor` (package `hu.icellmobilsoft.coffee.grpc.core.interceptor`): see <<common_core_coffee-grpc_context,Context propagation>>.
+* `CoffeeServerRequestLogInterceptor`, `CoffeeServerResponseLogInterceptor`, `CoffeeClientRequestLogInterceptor`, `CoffeeClientResponseLogInterceptor` and `hu.icellmobilsoft.coffee.grpc.core.log` (`ServiceMethodLogPolicy`, `RegisteredServiceMethodLogPolicy`, `PayloadLogBuffer`): see <<common_core_coffee-grpc_logging,Payload logging>>.
+
+[#common_core_coffee-grpc_context]
+.Context propagation
+Server chain, from the outside in: tracing, metrics, `CoffeeContextServerInterceptor` (`GrpcInterceptorOrder.CONTEXT`), request and response log interceptors, user interceptors by priority, `CoffeeErrorServerInterceptor` innermost.
+Client chain: tracing, metrics, `CoffeeContextClientInterceptor`, request and response log interceptors.
+
+* Server: every `GrpcContextPropagator.extract` builds the call `io.grpc.Context` from the request headers; it is stored under `GrpcContextKeys.CALL_CONTEXT` (also when propagation is disabled). The downstream chain and every listener callback (`onMessage`, `onHalfClose`, `onReady`, `onCancel`, `onComplete`) run with that context and the propagator scopes attached; the previous MDC values and `Context` are restored afterwards, so values do not leak between requests on a reused worker thread.
+* `SessionIdPropagator`: `X-SID` header, `GrpcContextKeys.SESSION_ID`, MDC key `extSessionId`. A missing or blank header gets a generated id.
+* `LanguagePropagator`: `X-LANGUAGE` header, `GrpcContextKeys.LANGUAGE`, MDC key `extLanguage`. A missing header leaves the language absent.
+* Client: `inject` runs at call start. The source is the `io.grpc.Context` of the calling thread first, the MDC second. A header that is already present (for example set with `GrpcClientHeaderHelper` or a stub interceptor) is never overwritten or duplicated. Without context no header is written.
+* Asynchronous responses (`onNext`, `onCompleted` or `onError` from another thread): the error interceptor attaches the captured call context around `sendMessage` and `close`, so the response log and the error mapping see the SID and language of the call.
+* Scope: the context is guaranteed for the interceptors, for service code that runs synchronously in the gRPC callbacks, and for the outbound `sendMessage`/`close` above. Threads started by the service do not inherit the MDC; propagate it explicitly.
+* Quarkus unified server: code that runs later on the Vert.x duplicated context of the call (`runOnContext`, also scheduled from a `@Blocking` worker; Mutiny `emitOn` onto that context; a `@RolesAllowed` Mutiny method after an asynchronous gRPC authentication identity check) sees the call `io.grpc.Context` with `CALL_CONTEXT`, the propagator values and the remaining inbound deadline, and a client call made there sends exactly one `X-SID` header with the inbound value. MDC propagation is not guaranteed there. This is scoped support, not general context propagation: other threads and executors get no context.
+* `coffee.grpc.propagation.enabled` (default `true`). With `false` no propagator extracts, attaches or injects anything; `CALL_CONTEXT` is still present and the exception mapping still runs, reading the language from the request metadata, never from the MDC of the thread.
+
+.Custom propagator
+A project propagator is a CDI bean implementing `GrpcContextPropagator`, ordered by `Prioritized` (a higher value attaches first and closes last; no `Prioritized` means 0; the range from `Integer.MAX_VALUE` - 100 is reserved).
+
+* `extract` only reads the headers and returns the extended `Context`.
+* `attach` must be atomic, or roll back its own partial change before it throws: a failing `attach` returns no `Scope`, so nothing can be restored. A failing `attach` is logged and skipped.
+* The returned `Scope` restores the previous state of the keys the propagator owns, and only those (never clear or replace the whole MDC). Scopes close in reverse order; a throwing `close` is logged and the remaining scopes still close. A propagator that breaks this contract can leave state on the worker thread.
+* `inject` writes a key only if it is absent.
+
+[#common_core_coffee-grpc_logging]
+.Payload logging
+The request and response payload is **hidden by default**: the log line contains the number of parts and `[hidden]`, and the message is not converted to a string.
+
+* Server defaults: `coffee.grpc.log.server.request-size` and `coffee.grpc.log.server.response-size`: `0` hidden (default), a positive value is the maximum number of logged characters (the rest is cut, `...<truncated>` is appended), `-1` unlimited. An invalid value stays hidden.
+* `@LogSpecifier` on the service implementation **method** overrides the default per direction (`target`); the class level annotation is not read; repeated annotations are supported. Per direction the first annotation whose `target` contains it decides; on it `noLog = true` beats `maxEntityLogSize`.
+* `noLog` and hidden payload differ. `@LogSpecifier(noLog = true)` **disables** the request line (`REQUEST`) and the successful response line (`RESPONSE`) of its target direction(s), not even `[hidden]` is written, as in the REST loggers. Unlike REST, a failed call still writes its ERROR line (status code and description, never the payload). `noLog` does not affect the exception mapper log, metrics, tracing or warnings of the logging itself. A hidden payload (`maxEntityLogSize = 0` or the hidden default) keeps the line with the number of parts and `[hidden]`.
+* The Java method must have the same name as the proto method, ignoring case only (the proto package may differ from the Java package). If the names differ otherwise (RPC `Get_Secret_Data`, Java `getSecretData`), the method cannot be resolved or is overloaded, the annotation (also `noLog`) is not read and the lines are written `[hidden]`, whatever the default is.
+* Per call one request line (when the call completes or is cancelled) and one response line (when it closes). A successful close logs at INFO; a failed close logs the status code and description at ERROR, never the payload or the cause.
+* Logging never changes the call: a failing policy or message conversion is logged without payload and the call continues.
+* Client: `coffee.grpc.log.client.request-size` / `response-size` with the same value semantics, default `0` (hidden); on WildFly overridden per key by `coffee.grpc.client._configKey_.request-log-size` / `response-log-size`. Clients do not read `@LogSpecifier` (also not `noLog`). The status code and description of a failed call are logged also when the payload is hidden.
+
+.Error details in production
+The mappers add `com.google.rpc.ErrorInfo` and `com.google.rpc.LocalizedMessage` to the status details.
+A `BusinessException` keeps its message as the status description.
+A technical `INTERNAL` error (general exception, technical `BaseException`, no mapper, mapper failure) gets the generic description `Internal server error` in the `PRODUCTION` project stage, without internal message, class name or stack trace. An unset project stage counts as `PRODUCTION`.
+
+`com.google.rpc.DebugInfo` (stack trace) is added only when `coffee.grpc.error.debug-info` is `true` (default `false`) and the project stage is not `PRODUCTION`. Never enable it in production.
+
+[source,properties]
+----
+coffee.grpc.error.debug-info=true
+----
+
+[#common_core_coffee-grpc_passthrough]
+.Downstream status pass-through (not sanitized)
+A `StatusRuntimeException` or `StatusException` thrown by the service (also an uncaught one from a downstream stub), or anywhere in the cause chain of `e` in `onError(e)`, is passed through unchanged in every project stage: status, description, trailers and rich details, a downstream `DebugInfo` included, reach the client also in `PRODUCTION`.
+To avoid it, call downstream services through `GrpcClientWrapper` (its `GrpcClientResponseException` is mapped and does not leak), convert a caught status exception with `GrpcClientResponseException.fromGrpcResponseException(e)` before `onError`, or throw a mapped Coffee exception. Wrapping a status exception in `CoffeeUnmappedException` does not help.
+
+.Global interceptors (WildFly)
+A `ServerInterceptor` CDI bean annotated with `@GrpcGlobalInterceptor` (`hu.icellmobilsoft.coffee.grpc.api.interceptor`) is registered on the server, ordered by `jakarta.enterprise.inject.spi.Prioritized#getPriority()`: a higher value runs further out. Without `Prioritized` the priority is 0; `GrpcInterceptorOrder.USER_DEFAULT` (1000) is recommended.
+The user range is the open interval (-1000, `Integer.MAX_VALUE` - 100): -1000 is the Coffee error interceptor, [`Integer.MAX_VALUE` - 100, `Integer.MAX_VALUE`] is reserved for the platform and Coffee. A bean outside this range stops the server start with an `IllegalStateException`.
 
 == coffee-grpc-protoc
 A helper tool used for proto -> class generation. The logic utilizes the https://mustache.github.io/[Mustache] template system, which will be present in the `com.salesforce.jprotoc.ProtocPlugin` system.
@@ -46,35 +130,129 @@ Example usage in a pom.xml:
         </plugins>
     </build>
 ----
+NOTE: The `grpc-java` generator `protoc-gen-grpc-java` 1.70.0 (the version of the tested setup) writes `@javax.annotation.Generated` into the generated stubs. The module that compiles them needs `javax.annotation:javax.annotation-api` (for example `1.3.2`, `provided` on WildFly) on its compile class path. Check the generated sources if you use another generator version.
+
 A more complex example can be found in the https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler[backend-sampler] project's https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler/blob/main/api/api-grpc/api-grpc-stub-gen/pom.xml[pom.xml].
 
-== coffee-grpc-server-extension
-Module containing a CDI-compatible implementation of a gRPC server.
+[#common_core_coffee-grpc_wildfly-server]
+== coffee-grpc-wildfly-server
+WildFly adapter of the gRPC server (renamed from `coffee-grpc-server-extension` in 4.0.0; the old artifact was removed without relocation, the Java packages moved to `hu.icellmobilsoft.coffee.grpc.wildfly.server`).
 
-It reads all classes implementing `IGrpcService` and delegates them to the gRPC service through the `GrpcServerManager`.
+[source,xml]
+----
+<dependency>
+    <groupId>hu.icellmobilsoft.coffee</groupId>
+    <artifactId>coffee-grpc-wildfly-server</artifactId>
+</dependency>
+----
+
+It reads all CDI beans implementing `IGrpcService`, binds them through their generated `BindableService` delegator and starts one gRPC server per application through the `GrpcServerManager`.
+The artifact brings the Netty transport (`io.grpc:grpc-netty`), packaged in the application.
 
 Implemented features:
 
 * gRPC server configuration based on https://github.com/grpc/grpc-java/blob/master/netty/src/main/java/io/grpc/netty/NettyServerBuilder.java[NettyServerBuilder]
 * MDC (Mapped Diagnostic Context) handling
-* Request/Response log, applicable with <<common_core_coffee-rest_LogSpecifier,LogSpecifier>>
-annotation on GRPC service implementation method/class
+* Request/Response log (hidden by default), applicable with <<common_core_coffee-rest_LogSpecifier,LogSpecifier>>
+annotation on GRPC service implementation method (see <<common_core_coffee-grpc_logging,Payload logging>>)
 * Exception handling
 ** Grpc status code mapping
-*** General exception: `hu.icellmobilsoft.coffee.grpc.server.mapper.GrpcGeneralExceptionMapper`
-*** BaseException exception: `hu.icellmobilsoft.coffee.grpc.server.mapper.GrpcBaseExceptionMapper`
+*** General exception: `hu.icellmobilsoft.coffee.grpc.core.exception.mapper.GrpcGeneralExceptionMapper` (from `coffee-grpc-core`)
+*** BaseException exception: `hu.icellmobilsoft.coffee.grpc.core.exception.mapper.GrpcBaseExceptionMapper` (from `coffee-grpc-core`)
 ** Grpc header response additions:
 *** Business error code (`com.google.rpc.ErrorInfo`)
 *** Business error code translation by request locale (`com.google.rpc.LocalizedMessage`)
-*** Debug informations (`com.google.rpc.DebugInfo`)
+*** Debug informations (`com.google.rpc.DebugInfo`), only with `coffee.grpc.error.debug-info=true` outside the `PRODUCTION` project stage
+* Server TLS, optionally with client certificates
 
-=== Server thread pool
-The thread handling is an important part of the gRPC server. Two solutions have been implemented:
+=== Lifecycle
+The server is built and started synchronously on the deployment thread when the application scope is initialized (`@Initialized(ApplicationScoped.class)`).
+An invalid configuration, a service without a usable delegator constructor, a rejected global interceptor, a missing executor, a TLS file problem or a port that cannot be bound fails the deployment with an `IllegalStateException` naming the cause; resources allocated up to that point are released.
+After a successful deployment the server is listening, so `GrpcHealth` (see <<microprofile-health support>>) reports the real state.
 
-* `ThreadPoolExecutor` - default thread pool:
-** Configurable through the `coffee.grpc.server.threadpool.default` configuration.
-* `ManagedExecutorService` - Jakarta EE managed thread pool:
-** A thread pool managed by the server, with context propagation support.
+The server is stopped before the application scope is destroyed (`@BeforeDestroyed(ApplicationScoped.class)`): graceful shutdown (5 s), forced shutdown (5 s), then termination of the server-owned Netty event loops (`coffee-grpc-boss-*`, `coffee-grpc-worker-*`) and of Netty's global event executor, each limited to 5 s. With calls that ignore cancellation, an undeploy takes about 5-10 s longer.
+If a deployment into a running WildFly fails after the gRPC server started, the deployment is rolled back, the server is stopped the same way and the port is released.
+
+Known limitation (not fixed): if the deployment fails after the gRPC server started while WildFly itself boots or reloads (server start or `:reload`), for example because a later `@Initialized(ApplicationScoped.class)` observer, a CDI `Startup` observer or a `ServletContextListener` throws, the deployment stays in status FAILED, its beans are not destroyed and its gRPC listener keeps serving calls until the deployment is undeployed.
+This also affects deployments added with the CLI `deploy` command, at the next `:reload` or restart.
+In this state WildFly's server-wide readiness is DOWN, while an application readiness check based on `GrpcHealth` still reports UP.
+Do not rely on a failed deployment having stopped serving: use the server-wide readiness, undeploy the failed deployment, and apply the controls of the <<grpc-wildfly-operational-contract,production operational contract>>.
+
+A blocking handler that ignores the deadline and cancellation keeps its executor thread until it returns.
+If every worker is blocked at undeploy, the cancellation cannot reach the handlers (see <<grpc-server-overload>>); each such call then logs a `SEVERE ... WELD-000229` from `io.grpc.internal.SerializingExecutor`. The undeploy still completes; observe cancellation in blocking handlers to avoid it.
+
+=== Server executor
+Service calls run on an application-defined, container-managed executor that the library declares with `@ManagedExecutorDefinition`:
+`java:app/concurrent/coffeeGrpcServer`, `maxAsync` 32, default context service (CDI, naming and class loader context on the worker threads).
+Every application gets its own executor; no WildFly configuration or JNDI resource is needed. The container owns it; Coffee never shuts it down.
+
+Override the size with the same executor name in the application's `web.xml` (or `web-fragment.xml`); MicroProfile Config does not apply to it:
+
+[source,xml]
+----
+<managed-executor>
+    <name>java:app/concurrent/coffeeGrpcServer</name>
+    <max-async>64</max-async>
+</managed-executor>
+----
+
+NOTE: The `coffee.grpc.server.threadPool.*` keys (own `ThreadPoolExecutor`, `jakarta.active` with the `java:jboss/ee/concurrency/executor/grpc` resource) are removed; their presence fails the deployment. There is no executor mode switch.
+
+[[grpc-server-overload]]
+==== Overload
+The managed executor has no queue limit and no rejection: when more calls arrive than `maxAsync` workers can serve, the backlog grows in memory and shows up as latency, not as an error. There is no global admission control or queue bound.
+Rejecting or caller-runs policies are not an option: a rejected gRPC task strands the call, caller-runs executes service code on the Netty event loop.
+
+* `coffee.grpc.server.max-concurrent-calls-per-connection` (default 100, a positive integer; a value below 1 fails the deployment; no unlimited mode) limits the concurrent RPC streams of one connection. It does not bound the number of connections or the executor task queue and is not a global call limit. How a client handles calls above the limit depends on its transport and configuration.
+* An expired or cancelled call that is still queued is cheap, but it is removed only when a worker picks it up.
+* A deadline expiry is seen on time, but a client cancellation is delivered on a free worker: with every worker blocked it is delayed until a handler returns. Blocking handlers must observe the deadline and cancellation (`Context.current().isCancelled()`); a handler that ignores them holds its worker.
+* `maxAsync` must exceed the expected number of simultaneously blocked handlers, with headroom.
+* Monitoring: Coffee counts executor tasks (submitted, pending, running, completed, rejected) and logs a warning, at most once per second, when the pending count reaches `coffee.grpc.server.executor.pending-warning-threshold` (default 1000). The counters are executor tasks (a call is one to a few tasks), not calls, and `pending` is the Coffee view, not the container queue depth. The final counters are logged at undeploy.
+
+The managed executor is not overload-safe. Its residual overload risk is acceptable only with the mandatory controls of the <<grpc-wildfly-operational-contract,production operational contract>>.
+
+[[grpc-wildfly-operational-contract]]
+=== Production operational contract
+Production use of the WildFly server adapter requires all conditions of this section. Coffee does not provide them: the deployment (load balancer, proxy, orchestration, operations) must enforce them.
+
+==== Failed deployment during boot or `:reload`
+Because of the known limitation described in Lifecycle, the following controls are mandatory:
+
+* Consumers have no direct access to the Coffee gRPC listener; they reach it only through a traffic gate that the deployment controls.
+* Traffic is admitted only after a successful deployment and a successful server-wide readiness check (the `GrpcHealth`-based check alone is not enough).
+* Traffic is withdrawn before every planned boot, restart (server, JVM or container), `:reload` or deployment operation.
+* The deployment verifies in its own environment that an unexpected failure (a FAILED deployment, an unexpected `:reload`, restart or undeploy) is detected, and how long the traffic withdrawal takes.
+* When traffic is withdrawn, existing HTTP/2 connections and streams are closed as well; otherwise open streams keep receiving messages.
+* A FAILED deployment is removed explicitly (undeploy).
+* Recovery uses `:reload` (or a server restart) where required; undeploy, fix and deploy without `:reload` does not recover reliably.
+* Traffic is re-admitted only after a successful recovery.
+
+==== Overload controls
+The service calls run on the application executor (`maxAsync` 32 by default), each connection is limited to 100 concurrent calls by default, and there is no global queue bound (see <<grpc-server-overload>>). The deployment must provide all of the following:
+
+* enforceable aggregate traffic controls (over all connections and clients),
+* finite client deadlines,
+* controlled retry with backoff,
+* bounded buffering in front of the server,
+* message size limits and a heap configuration that fit the expected backlog,
+* application-specific sizing of `maxAsync` for the application's handlers,
+* monitoring of the pending executor tasks (including the `pending-warning-threshold` warning), the heap and the metaspace,
+* verification that the sustained workload stays within an operating envelope that the deployment has verified for itself.
+
+Closing connections does not immediately free the workers that are running handlers.
+
+==== Replacing the application (Netty packaged in the WAR)
+The WildFly adapters package Netty (`io.grpc:grpc-netty`) in the application. When Netty code runs on a container request thread, the `InternalThreadLocalMap` of that thread can retain the class loader of the undeployed deployment; one class loader can accumulate per redeploy, and stopping the gRPC client and server does not release it.
+Therefore replacing a Coffee gRPC application in production requires a WildFly `:reload` or a JVM or container restart; withdraw traffic before it as described above.
+Unlimited hot redeploy is not supported, and the private Netty module of WildFly is not a supported alternative.
+
+==== Class loader retention after undeploy
+A pool thread created by the default managed executor of WildFly keeps the security context of the deployment that submitted the task, which retains the undeployed class loader; the effect is bounded by the pool size.
+In addition, a single retained class loader with an unidentified cause can remain after undeploy.
+Coffee does not claim freedom from class loader retention.
+
+=== Configuration
+MicroProfile Config keys, kebab-case; durations are ISO-8601 (`PT30S`, `PT5M`).
 
 .gRPC server configuration
 [source,yaml]
@@ -83,42 +261,36 @@ coffee:
   grpc:
     server:
       port: 8199 # default 8199
-      maxConnectionAge: 60000000 # nano seconds, default Long.MAX_VALUE
-      maxConnectionAgeGrace: 60000000 # nano seconds, default Long.MAX_VALUE
-      maxInboundMessageSize: 4194304 # Bytes, default 4 * 1024 * 1024 (4MiB)
-      maxInboundMetadataSize: 8192 # Bytes, default 8192 (8KiB)
-      maxConnectionIdle: 60000000 # nano seconds, default Long.MAX_VALUE
-      keepAliveTime: 5 # minutes, default 5
-      keepAliveTimeout: 20 # seconds, default 20
-      permitKeepAliveTime: 5 # minutes, default 5
-      permitKeepAliveWithoutCalls: false
-
- # default false
-      threadPool:
-        default:
-          corePoolSize: 64 # default 32
-          maximumPoolSize: 64 # default 32
-          keepAliveTime: 60000 # milliseconds, default 0
-        jakarta:
-          active: true # default false <1>
+      max-connection-age: PT1H # default: unlimited
+      max-connection-age-grace: PT30S # default: unlimited
+      max-connection-idle: PT10M # default: unlimited
+      keep-alive-time: PT5M # default PT5M
+      keep-alive-timeout: PT20S # default PT20S
+      permit-keep-alive-time: PT5M # default PT5M
+      permit-keep-alive-without-calls: false # default false
+      max-inbound-message-size: 4194304 # bytes, default 4 MiB
+      max-inbound-metadata-size: 8192 # bytes, default 8 KiB
+      max-concurrent-calls-per-connection: 100 # default 100
+      executor:
+        pending-warning-threshold: 1000 # executor tasks, default 1000
+      tls:
+        cert-chain: /path/server.pem # PEM certificate chain
+        private-key: /path/server.key # PEM PKCS#8 private key
+        trust-cert: /path/client-ca.pem # PEM, only with client-auth OPTIONAL or REQUIRE
+        client-auth: NONE # NONE (default), OPTIONAL, REQUIRE
 ----
-<1> if `true`, then `coffee.grpc.server.threadpool.default` is ignored.
 
-In case `ManagedExecutorService` thread pool handling an additional Wildfly configuration is required.
+Values are validated at deployment; an invalid or contradictory value fails it with the key name.
+The Coff:ee 3.x camelCase keys (`maxConnectionAge`, `keepAliveTime`, ...) and every `threadPool.*` key fail the deployment with the name of the replacement; there is no fallback (see the 4.0.0 migration guide for the unit changes).
 
-.Wildfly gRPC managed executor service configuration
-[source,xml]
-----
-<managed-executor-services>
-    <managed-executor-service name="grpc" jndi-name="java:jboss/ee/concurrency/executor/grpc" context-service="default" hung-task-termination-period="0" hung-task-threshold="60000" core-threads="${env.MANAGED_EXECUTOR_SERVICE_GRPC_CORE_THREADS,managed-executor-service.grpc.core-threads:16}" keepalive-time="5000"/>
-</managed-executor-services>
-----
-This configuration is provided in the https://github.com/i-Cell-Mobilsoft-Open-Source/docker-wildfly[docker-wildfly] MicroProfile images starting from version 3.1.
+.TLS
+TLS is on when `tls.cert-chain` and `tls.private-key` are set (both or none). Without them the server is plaintext; `tls.trust-cert` or `tls.client-auth` without them is an error, so a TLS setting never falls back to plaintext silently.
+`client-auth`: `NONE` does not ask for a client certificate, `OPTIONAL` asks for one and authenticates a certificate issued by `tls.trust-cert` (a client without one is served anonymously), `REQUIRE` rejects a client without such a certificate.
+`OPTIONAL` and `REQUIRE` need `tls.trust-cert`, `NONE` does not allow it. A file that cannot be read or parsed fails the deployment.
+The client certificate is available to the service through the `Grpc.TRANSPORT_ATTR_SSL_SESSION` call attribute; Coffee does no authorization based on it.
 
-* The jndi-name must match the one in the example (`java:jboss/ee/concurrency/executor/grpc`).
-* The minimum number of threads (`core-threads`) can be parameterized according to the example with the `MANAGED_EXECUTOR_SERVICE_GRPC_CORE_THREADS` environment parameter or `managed-executor-service.grpc.core-threads` MicroProfile parameter.
-
-== gRPC client (coffee-grpc-client-extension)
+[#common_core_coffee-grpc_wildfly-client]
+== gRPC client (coffee-grpc-wildfly-client)
 It includes support for implementing a gRPC client.
 This includes:
 
@@ -135,10 +307,23 @@ coffee:
       _configKey_:
         host: localhost # default localhost
         port: 8199 # default 8199
-        maxInboundMetadataSize: 8192 # Bytes, default 8192 (8KiB)
-        requestLogSize: 1000 # Characters, default 1000
-        responseLogSize: 1000 # Characters, default 1000
+        max-inbound-metadata-size: 8192 # Bytes, default 8192 (8KiB)
+        plain-text: false # default false: TLS. Plain text only with an explicit true
+        tls:
+          trust-cert: /path/to/ca.pem # PEM file of the trusted certificates, default: system trust store; not allowed with plain-text=true
+        authority: svc.example.org # optional authority override, also the host name verified against the server certificate
+        deadline: PT30S # optional ISO-8601 default deadline, used only if the caller has no own or inherited gRPC Context deadline
+        request-log-size: 1000 # Characters, 0 hidden, -1 unlimited; default: coffee.grpc.log.client.request-size, then 0 (hidden)
+        response-log-size: 1000 # Characters, 0 hidden, -1 unlimited; default: coffee.grpc.log.client.response-size, then 0 (hidden)
 ----
+
+* The configuration of every `@GrpcClient(configKey)` injection point is validated at deployment (`AfterDeploymentValidation`), whatever the injected type; an invalid value, a contradicting TLS setting or a legacy camelCase key (`maxInboundMetadataSize`, `requestLogSize`, `responseLogSize`) fails the deployment. Channels are created lazily at first use.
+* Supported injection types: the generated blocking stub and `io.grpc.ManagedChannel`. Without a client certificate (mTLS) setting the client cannot reach a server that uses `client-auth=REQUIRE`.
+* One channel per config key, shared by all injection points of that key. The client always uses the Netty NIO transport (`io.grpc:grpc-netty`, a dependency of the module, which the application must keep on its class path), whatever other transport (`grpc-netty-shaded`, OkHttp) is present, with one Coffee-owned, application-scoped event loop group (`coffee-grpc-client-*` threads).
+* Resource ownership: Coffee closes what it creates (the injected channels and its event loop group) when the application stops, with a bounded graceful then forced shutdown; do not shut an injected `ManagedChannel` down. A channel or event loop group that the application creates itself is owned and must be closed by the application.
+* A global client interceptor must not inject a `@GrpcClient` stub or channel eagerly (the channel is created together with its interceptors, so this fails with an `IllegalStateException`); inject `Instance<Stub>` or `Provider<Stub>` and look it up at call time.
+* Metrics and tracing are `@GrpcGlobalInterceptor` beans of `coffee-grpc-metrics-micrometer` and `coffee-grpc-traces-mptelemetry` (`Prioritized` MAX-20 and MAX-10); for the required `MeterRegistry` see <<grpc-wildfly-server-telemetry>>.
+* With the same configuration key, injecting a `@GrpcClient` stub and then a `@GrpcClient` `ManagedChannel` into one bean makes Weld log a `WELD-000018` circular injection warning. Both use the same channel and no functional impact is known, but the warning is not proven harmless in general.
 
 .CDI inject DummyServiceGrpc usage
 [source,java]
@@ -148,7 +333,7 @@ coffee:
 private DummyServiceGrpc.DummyServiceBlockingStub dummyGrpcService; //<2>
 
 ...
-// add header
+// add header (optional: the context interceptor adds X-SID and X-LANGUAGE of the current context automatically)
 DummyServiceGrpc.DummyServiceBlockingStub stub = GrpcClientHeaderHelper
     .addHeader(dummyGrpcServiceStub, GrpcClientHeaderHelper.headerWithSid(errorLanguage)); //<3>
 
@@ -159,48 +344,23 @@ DummyResponse helloResponse = GrpcClientWrapper.call(stub::getDummy, dummyReques
 <1> Configuration key for connection parameters (e.g., server host and port)
 <2> Generated service Stub
 <3> Add custom header
-<4> gRPC service call + exception handling
+<4> gRPC service call + exception handling (`hu.icellmobilsoft.coffee.grpc.core.client.GrpcClientWrapper`); a failed call throws `hu.icellmobilsoft.coffee.grpc.core.client.exception.GrpcClientResponseException`
 
 == gRPC Tracing
 The gRPC server and client can optionally activate interceptors to provide tracing data.
-For this, only the inclusion of the Maven dependency is required:
-
-.enable gRPC server https://github.com/eclipse/microprofile-opentracing[microprofile-opentracing] implementation
-[source,xml]
-----
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-server-extension</artifactId>
-</dependency>
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-opentracing</artifactId>
-</dependency>
-----
+For this, only the inclusion of the Maven dependency is required.
+The `coffee-grpc-traces-mpopentracing` module was removed in 4.0.0, use `coffee-grpc-traces-mptelemetry`:
 
 .enable gRPC server https://github.com/eclipse/microprofile-telemetry implementation
 [source,xml]
 ----
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-server-extension</artifactId>
+    <artifactId>coffee-grpc-wildfly-server</artifactId>
 </dependency>
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-telemetry</artifactId>
-</dependency>
-----
-
-.enable gRPC client https://github.com/eclipse/microprofile-opentracing[microprofile-opentracing] implementation
-[source,xml]
-----
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-client-extension</artifactId>
-</dependency>
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-opentracing</artifactId>
+    <artifactId>coffee-grpc-traces-mptelemetry</artifactId>
 </dependency>
 ----
 
@@ -209,15 +369,43 @@ For this, only the inclusion of the Maven dependency is required:
 ----
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-client-extension</artifactId>
+    <artifactId>coffee-grpc-wildfly-client</artifactId>
 </dependency>
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-telemetry</artifactId>
+    <artifactId>coffee-grpc-traces-mptelemetry</artifactId>
 </dependency>
 ----
 
 If the tracing module is not included at the dependency level, the server/client operation remains unchanged, only tracing data is not provided.
+
+[[grpc-wildfly-server-telemetry]]
+=== Metrics and tracing on WildFly
+With `coffee-grpc-metrics-micrometer` and/or `coffee-grpc-traces-mptelemetry` on the class path, `ServerMetricsInterceptor` (`GrpcInterceptorOrder.WILDFLY_METRICS`) and the interceptor of `GrpcServerTelemetryProducer` (`GrpcInterceptorOrder.WILDFLY_TRACING`) are registered as `@GrpcGlobalInterceptor` beans: tracing outermost, then metrics, then the Coffee context and log interceptors. Each call is counted and traced once.
+
+Meters (tags `method`, `methodType`, `service`; the timers also `status`):
+
+* `coffee_grpc_server_requests_received_messages`, `coffee_grpc_client_requests_sent_messages`, `coffee_grpc_client_responses_received_messages`: one per message.
+* `coffee_grpc_server_responses_sent_messages`: one per response message the server passed on (`ServerCall.sendMessage` returned normally); it does not confirm delivery to the client and has no `status` tag. A stream that sends 2 messages and then fails counts 2, a call that fails without a message counts 0. Before 4.0.0 it counted closed calls (see the 4.0.0 migration guide).
+* `coffee_grpc_server_processing_duration_seconds`, `coffee_grpc_client_processing_duration_seconds`: one record per call, tagged with the final status (a server call cancelled by the client is `CANCELLED`); use the timer's `_count` as the call count. The duration is measured with the monotonic clock of the `MeterRegistry` (`Timer.Sample`), so wall-clock changes do not affect it.
+
+WildFly setup (example for WildFly 41.0.1, `standalone-microprofile.xml`):
+
+* Metrics need a `MeterRegistry` bean. The stock `standalone-microprofile.xml` has no micrometer subsystem; add it with a registry, for example
+`/extension=org.wildfly.extension.micrometer:add`, `/subsystem=micrometer:add(exposed-subsystems=["*"])`, `/subsystem=micrometer/registry=prometheus:add(context=/prometheus, security-enabled=false)`, then `reload`. The registry is served by the management interface at `/prometheus` (port 9990 by default); the `/metrics` endpoint belongs to the separate MicroProfile metrics subsystem and has no gRPC series.
+Without `coffee-grpc-metrics-micrometer` on the class path there is no metrics interceptor and no metrics. With the module but without a `MeterRegistry` bean the metrics interceptor is still active and the calls it intercepts are expected to fail (derived from the implementation, not measured): this is not merely missing metrics.
+The application imports the server's Micrometer API (`WEB-INF/jboss-deployment-structure.xml`: `<module name="io.micrometer" services="import"/>`) and does not package `micrometer-*.jar`.
+* Tracing uses the WildFly `opentelemetry` subsystem (exporter endpoint, sampler) and needs `otel.sdk.disabled=false` in the application's MicroProfile Config; do not package `opentelemetry-api`/`opentelemetry-context` jars.
+* `coffee-grpc-traces-mptelemetry` depends on `coffee-module-mp-telemetry`, which brings `coffee-rest` and with it `resteasy-core`/`resteasy-core-spi`. Packaged into a WAR on WildFly they fail the deployment with `WELD-001408 ... ResteasyConfiguration`. Exclude them from the WAR (WildFly provides RESTEasy), for example with `<packagingExcludes>WEB-INF/lib/resteasy-*.jar,WEB-INF/lib/jboss-jaxrs-*.jar</packagingExcludes>` of the `maven-war-plugin`; the gRPC chain and plain JAX-RS endpoints do not need them. Using the JAX-RS features of `coffee-rest` (for example its providers) together with this exclusion is not covered.
+
+== Known limitations
+None of these is a promise of a later feature.
+
+* WildFly server: no `grpc.health.v1` service; see also the Lifecycle limitation and <<grpc-server-overload>>.
+* WildFly client: no client certificate (mTLS), retry, keepalive or idle timeout setting; no async or future stub injection.
+* TLS key and certificate rotation is not covered.
+* Quarkus extension: native image operation is demonstrated only for one test consumer with a pinned toolchain (Quarkus 3.40.2, Mandrel 25.0.5.1, container build); it is not a general support commitment, and the native use of other Coffee modules (for example etcd, ActiveMQ) is not covered. No custom code generation; hot reload and the Dev UI are not covered.
+* `AuthenticationCompletionException` and `AuthenticationRedirectException` are covered only by synthetic tests; their behaviour with a real authentication mechanism is not guaranteed.
 
 == coffee-dto/coffee-dto-xsd2proto
 A collector of generated schema2proto for general XSD descriptors (`coffee-dto-xsd` module) and other manually created proto files. This package serves to use Coff:ee proto files, so projects don't need to generate them again.
@@ -236,6 +424,7 @@ Contains all Coff:ee proto files and their generated classes. The plugin generat
 == microprofile-health support
 
 The *GrpcHealth* can check if the gRPC server is reachable.
+It is UP while the server is listening and not shut down. The server is started during the deployment, so a check right after the deployment reports the real state; it can be produced as `@Readiness` or `@Startup`.
 
 .Startup example
 [source,java]
@@ -261,3 +450,85 @@ public class GrpcHealthCheck {
     }
 }
 ----
+
+[#common_core_coffee-grpc_quarkus]
+== Quarkus extension (coffee-grpc-extension)
+
+The `hu.icellmobilsoft.coffee.quarkus:coffee-grpc-extension` extension wires `coffee-grpc-core` into the Quarkus gRPC extension (`quarkus-grpc`). Declare only the runtime artifact; Quarkus resolves `coffee-grpc-extension-deployment`.
+
+[source,xml]
+----
+<dependency>
+    <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+    <artifactId>coffee-grpc-extension</artifactId>
+</dependency>
+----
+
+It registers:
+
+* the Coffee server interceptors (context, request log, response log, error) as Quarkus global server interceptors, ordered by `Prioritized`;
+* an inbound deadline interceptor (`Integer.MAX_VALUE` - 59, just outside the Quarkus `@Blocking` dispatch) that reads `grpc-timeout` for the Coffee context interceptor (see <<grpc-quarkus-deadline>>);
+* the Coffee client interceptors (context, request log, response log) as `@io.quarkus.grpc.GlobalInterceptor` client interceptors;
+* `CoffeeExceptionHandlerProvider` as the default `io.quarkus.grpc.ExceptionHandlerProvider` (failures outside the Coffee error interceptor go through the Coffee `ExceptionHandler`; Quarkus security exceptions keep their native status codes);
+* application server interceptors annotated with `@GrpcGlobalInterceptor` as global server interceptors. Only bean classes are supported: a `@Produces @GrpcGlobalInterceptor` method or field fails the build.
+
+Only the unified (Vert.x HTTP) server mode is supported, see <<grpc-quarkus-server-mode>>. Services use the Quarkus code generation (Mutiny or classic stubs) or stubs generated by other protoc versions. The Coffee DTO messages can be imported with `quarkus.generate-code.grpc.scan-for-imports=com.google.protobuf:protobuf-java,com.google.api.grpc:proto-google-common-protos,hu.icellmobilsoft.coffee:coffee-dto-xsd2proto` plus the `coffee-dto-stub-gen` dependency. The key replaces the Quarkus default list, so the first two entries must stay.
+
+The transport (ports, TLS, message and metadata sizes, keepalive, client targets, deadlines) is configured with the native Quarkus keys (`quarkus.grpc.server.*`, `quarkus.grpc.clients.*`, and `quarkus.http.*` for the unified server), and clients are injected with `@io.quarkus.grpc.GrpcClient`. The Coffee keys that apply are `coffee.grpc.log.server.request-size` / `response-size`, `coffee.grpc.log.client.request-size` / `response-size` (global only), `coffee.grpc.propagation.enabled` and `coffee.grpc.error.debug-info`, with the same defaults as on WildFly. The WildFly telemetry modules (`coffee-grpc-metrics-micrometer`, `coffee-grpc-traces-mptelemetry`) are not part of the extension.
+
+BOM order: the Quarkus platform (`io.quarkus.platform:quarkus-bom`) owns the gRPC, protobuf and Netty versions. Import `quarkus-bom` before the Coffee BOMs, and do not import `coffee-bom-all` ahead of it (see the 4.0.0 migration guide).
+
+.Notes and limits
+* Client TLS with a private CA: in the tested setup (Quarkus 3.40.2, default gRPC client) a client trusted the CA of the server with `quarkus.grpc.clients.<name>.ssl.trust-store` (PEM file); an untrusted CA ended the call with `UNAVAILABLE`. The `tls.*` and `tls-configuration-name` client keys did not take effect in that setup.
+* Native image: Quarkus accepts only the Mandrel/GraalVM version it supports (Quarkus 3.40.2 refuses 23.x and needs 25.x); `quarkus.native.container-build=true` uses the matching builder image. The extension registers the `@GrpcService` classes for reflection (the `@LogSpecifier` policy reads their methods) and initializes `RandomUtil` (session id generator) at run time.
+* `@LogSpecifier` works on Quarkus generated Mutiny services and on `BindableService` implementations; the Coffee log policy reads the annotation of your service class, not of the generated wrapper bean.
+* Quarkus does not wait for in-flight gRPC calls on shutdown by default; set `quarkus.shutdown.timeout` (for example `10s`) for a graceful stop.
+* The gRPC metrics of a Quarkus application come from `quarkus-micrometer` (`grpc_server_*`). `coffee-grpc-metrics-micrometer` is the WildFly module: on Quarkus it adds a second family, `coffee_grpc_server_*`, with the same increments (the status label is `status` instead of `statusCode`).
+* Application client interceptors need `@io.quarkus.grpc.GlobalInterceptor` (or `@RegisterClientInterceptor`); `@GrpcGlobalInterceptor` alone registers only server interceptors on Quarkus.
+* Quarkus logs a startup warning about unused interceptors that lists the Coffee and `@GrpcGlobalInterceptor` interceptor classes; they are used, the warning can be ignored.
+* Interceptor priorities are not validated on Quarkus.
+* A failure thrown by an application interceptor above the Coffee error interceptor ends with `UNKNOWN` on the event loop; on a `@Blocking` method the call ends only at the client deadline. The service is not called in either case.
+* A `StatusRuntimeException` nested in another exception and passed to `onError` keeps its own status.
+* An application `ExceptionHandlerProvider` replaces the Coffee one: mapping failures outside the Coffee error interceptor, including failed Mutiny `Uni`/`Multi` services, becomes the application's task. With the native default conversion a `BusinessException` then reaches the client as `UNKNOWN` with the exception class and message in the description, also in production. Delegate to or extend `CoffeeExceptionHandlerProvider` instead.
+* The trace id is not reliably in the MDC of the Coffee log lines (the Quarkus tracing interceptor runs inside the Coffee log interceptors): the request log line has none, a response log line can have one.
+* After `emitOn` or `runSubscriptionOn` to a worker thread or another executor, the MDC and the gRPC `Context` are empty there; the Coffee error mapping and logging are not affected. For `emitOn` onto the Vert.x context of the call see <<common_core_coffee-grpc_context,Context propagation>>.
+
+[[grpc-quarkus-server-mode]]
+=== Supported server mode (unified server only)
+
+With the Quarkus platform of this release (Quarkus 3.40.2, grpc-java 1.81.0) the separate gRPC server is affected by the grpc-java part of CVE-2026-47244 (`NettyServerHandler` does not enforce the local HTTP/2 stream limit until the client acknowledges the SETTINGS frame; fixed in grpc-java 1.82.4 / 1.83.1). A Coffee Quarkus server must therefore run with `quarkus.grpc.server.use-separate-server=false`: gRPC is served by the Vert.x gRPC server on the Quarkus HTTP server. This is a version-scoped support restriction; it does not make grpc-java 1.81.0 patched.
+
+* The extension sets the runtime default of `quarkus.grpc.server.use-separate-server` to `false` (Quarkus default: `true`). Explicit values (`application.properties`, profiles such as `%prod.`, the `QUARKUS_GRPC_SERVER_USE_SEPARATE_SERVER` environment variable, system properties) keep their normal precedence.
+* At runtime init, before the gRPC server is initialized, the extension checks the effective configuration. If `quarkus.grpc.server.use-separate-server`, `quarkus.grpc.server.xds.enabled` or `quarkus.grpc.server.in-process.enabled` is `true`, the start fails with a `ConfigurationException` (`Coffee gRPC: quarkus.grpc.server.use-separate-server=true is not supported: ...`); no listener is bound and no setting is overridden. Quarkus starts the xDS and in-process servers only in separate mode, so they are not available; tests that need an in-process channel must use the HTTP port.
+* Client-only applications (no gRPC service) are not checked. The xDS client (`quarkus.grpc.clients.*.xds`) is not affected.
+* Set `quarkus.grpc.server.use-separate-server=false` explicitly: Quarkus uses the build-time value of this key for the gRPC port of generated Kubernetes manifests, so without it a manifest can contain the unused separate port.
+
+Differences from the separate server:
+
+[cols="1,2,3",options="header"]
+|===
+|Topic |Separate server (no longer supported) |Unified server (required)
+|Port, host |`quarkus.grpc.server.port` (9000), `test-port` (9001), `host` |`quarkus.http.port` (8080), `test-port` (8081), `quarkus.http.host`; clients must target the HTTP port.
+|Plain text, TLS, ALPN |`quarkus.grpc.server.plain-text`, `ssl.*`, `transport-security.*`, `alpn` |Ignored. TLS, mTLS and ALPN come from the HTTP server (`quarkus.http.ssl.*`, TLS registry, `quarkus.http.insecure-requests`); plain text is h2c on the HTTP port. Server TLS with a PEM certificate (`quarkus.http.ssl.certificate.files`, `quarkus.http.ssl.certificate.key-files`) on the HTTPS port is tested; mTLS, the TLS registry (`quarkus.tls.*`) and other key store formats are not.
+|HTTP/2 and connection settings |`quarkus.grpc.server.netty.*` (keep-alive), `handshake-timeout`, `instances` |Ignored. The HTTP server settings apply (`quarkus.http.limits.*`, idle timeout). Coffee configures no gRPC keep-alive pings.
+|Max inbound message size |default 4 MiB |default 256 KiB (262144 bytes); `quarkus.grpc.server.max-inbound-message-size` still applies. Larger messages are rejected with `RESOURCE_EXHAUSTED`: raise the limit if messages above 256 KiB are used.
+|Metadata (headers) |`quarkus.grpc.server.max-inbound-metadata-size` |Ignored. The HTTP/2 server advertises `MAX_HEADER_LIST_SIZE=8192`; `quarkus.http.limits.max-header-list-size` changes it.
+|Streams and connections |grpc-netty `NettyServerHandler` (affected by CVE-2026-47244) |Vert.x HTTP/2 on Netty `codec-http2`. `quarkus.http.limits.max-concurrent-streams` (Vert.x default 100), `max-connections` and `rst-flood-*` apply.
+|REST and gRPC |separate servers |One HTTP server and port for REST and gRPC (`application/grpc` requests go to gRPC); HTTP-level limits apply to both. Interaction with HTTP filters and route policies is not covered.
+|Security |only custom gRPC security mechanisms; HTTP permission policies do not apply to gRPC |Quarkus also uses the identity authenticated by the HTTP layer. HTTP permission policies (`quarkus.http.auth.permission.*`) apply to the gRPC paths (`/package.Service/Method`): an anonymous call to a protected method ends with `UNAUTHENTICATED` (HTTP 401) before the Coffee interceptors run, and a broad path policy (for example `/*` authenticated) now also protects gRPC. The Quarkus security status mapping is unchanged.
+|Interceptor order, error mapping, payload logging, `noLog`, context and MDC |as before |Same Coffee behaviour.
+|Blocking, deadlines, cancellation |the inbound deadline is set in the service `io.grpc.Context` |`@Blocking` services, client deadlines and cancellation work; the deadline differences are listed in <<grpc-quarkus-deadline>>.
+|Compression, reflection |`compression`, `enable-reflection-service` |Both still apply.
+|Metrics, tracing |Coffee and Quarkus interceptors |Coffee interceptors are mode independent; the Quarkus Micrometer and OpenTelemetry gRPC instrumentation in unified mode is not covered by Coffee.
+|Error details size |smaller `DebugInfo` stack |Deeper stack: with `coffee.grpc.error.debug-info=true` outside production the `grpc-status-details-bin` header can exceed the default 8 KiB max inbound metadata size of a grpc-java client, which then gets `INTERNAL` (`HeaderListSizeException`) without details; raise the client limit in such development setups.
+|===
+
+[[grpc-quarkus-deadline]]
+==== Deadlines and cancellation on the unified server
+The Vert.x gRPC server sets no `io.grpc.Context` deadline itself; the Coffee extension sets it. The inbound `grpc-timeout` is read on the event loop in the gRPC interceptor chain, after the Quarkus context interceptors and before the `@Blocking` worker dispatch; that moment plus the timeout becomes the deadline of the service `io.grpc.Context`.
+
+* `Context.current().getDeadline()` shows the remaining time on the event loop, on `@Blocking` workers and in Mutiny methods, in unary and streaming calls. A gRPC client call made from the handler (also a Coffee client) inherits it: a shorter own deadline wins, a longer one cannot extend it. A call without an inbound deadline has none.
+* The context is cancelled at the deadline (cause `TimeoutException`, on a Vert.x event-loop thread), when the call ends, and when the client cancels. On a `@Blocking` method a client cancellation reaches the context only after the running handler returns; until then only the deadline expiry cancels it.
+* Differences from the WildFly server: the server does not end the call at the deadline (the client's own deadline ends it); time spent before the deadline is read (HTTP routing, HTTP authentication) is not deducted; an invalid `grpc-timeout` value is ignored; the context of a call without a deadline is not cancelled by a client cancellation.
+* `onCancel` is delivered only for a stream reset with code `CANCEL` or `CONNECT_ERROR`. If the connection is lost without such a reset, or the client resets with another code, neither `onComplete` nor `onCancel` runs, and the deadline context and its timer live until the client's deadline. A call without a deadline allocates no timer.
+* Nothing interrupts a running handler: it has to check `Context.current().isCancelled()`. Cancellation listeners registered with a direct executor run on the event loop and must not block.

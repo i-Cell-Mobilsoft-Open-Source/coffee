@@ -6,10 +6,20 @@ Modul célja a gRPC kommunikáció és a kezelés támogatása.
 [WARNING]
 ====
 - Ahhoz, hogy a natív *macOS ARM64* build működjön, telepíteni kell a protoc-gen-grpc-java alkalmazást:
- 
+
   brew install protoc-gen-grpc-java[@version]
-  
+
 ====
+
+Futtatókörnyezetenkénti artifactok:
+
+[cols="1,2",options="header"]
+|===
+|Futtatókörnyezet |Artifact
+|WildFly szerver |`hu.icellmobilsoft.coffee:coffee-grpc-wildfly-server` (lásd <<common_core_coffee-grpc_wildfly-server,gRPC Server>>)
+|WildFly kliens |`hu.icellmobilsoft.coffee:coffee-grpc-wildfly-client` (lásd <<common_core_coffee-grpc_wildfly-client,gRPC client>>)
+|Quarkus szerver és kliens |`hu.icellmobilsoft.coffee.quarkus:coffee-grpc-extension` (lásd <<common_core_coffee-grpc_quarkus,Quarkus extension>>)
+|===
 
 == coffee-grpc-api
 Általános gRPC kezelés Coff:ee API (annotációk, verzió, ...) gyűjtője.
@@ -21,6 +31,80 @@ Tartalma exception, státusz kezelés és egyéb CDI, Coff:ee általános funkci
 .ExceptionMapper és ExceptionHandler
 Generikus ExceptionMapper interface JAX-RS mintára,
 adott Exception típus grpc Status-ra konvertálását teszi lehetővé a CDI adta lehetőségeket kihasználva.
+
+Az `ExceptionHandler` `@ApplicationScoped` CDI bean (injektálással érhető el; a statikus `getInstance()` a 4.0.0-ban megszűnt).
+
+* Először a legközelebbi kivétel-ősosztály mapperei jönnek; egy szinten belül a legkisebb `@Priority` először, azonos prioritásnál a bean osztálynév szerinti sorrendben.
+* A `null`-t visszaadó mapper a következő mapperre engedi a kivételt.
+* Az ismert csomagolókat (`GrpcRuntimeExceptionWrapper`, `IBaseExceptionWrapper`) korlátos mélységig kicsomagolja.
+* A `StatusException` és a `StatusRuntimeException` státusza és trailerei változatlanul továbbmennek (megbízható átengedés, nincs szanitizálás).
+* Ha nincs mapper, vagy a mapper hibára fut, az eredmény `INTERNAL`.
+
+== coffee-grpc-core
+Runtime-független gRPC mag (4.0.0 óta), erre épül a WildFly és a Quarkus integráció. Függőségei: `coffee-grpc-api`, `coffee-grpc-base`, `coffee-cdi`, `coffee-dto-impl`, `coffee-module-localization`; `coffee-rest`, RESTEasy és Netty függősége nincs.
+
+* `hu.icellmobilsoft.coffee.grpc.core.exception.mapper`: a Coffee kivétel-mapperek (`GrpcGeneralExceptionMapper`, `GrpcBaseExceptionMapper`) és a hibakód-fordító (`IGrpcExceptionTranslator`, `DefaultGrpcExceptionTranslator`).
+* `hu.icellmobilsoft.coffee.grpc.core.interceptor.CoffeeErrorServerInterceptor`: a szolgáltatáshívás hibáját (`startCall`, listener-callbackek, nem-státusz `onError`) pontosan egyszer képezi le az `ExceptionHandler`-rel, a hívás indulásakor rögzített request headerekkel és `io.grpc.Context`-tel. Már lezárt vagy megszakított hívást nem képez le újra.
+* `hu.icellmobilsoft.coffee.grpc.core.exception.CoffeeUnmappedException`: az `onError`-t maga hívó szolgáltatáshoz. A `responseObserver.onError(Status.UNKNOWN.withCause(new CoffeeUnmappedException(e)).asRuntimeException())` az `e`-t a Coffee mappereken vezeti át, kivéve ha az `e` maga `StatusRuntimeException` vagy `StatusException` (az továbbra is továbbmegy; előbb át kell alakítani, lásd <<common_core_coffee-grpc_passthrough,Downstream státusz továbbengedése>>). A jelölő az `e`-t nem teszi a cause-láncba, ezért az `e` cause-láncában mélyebben lévő státusz-kivétel nem megy tovább.
+* `hu.icellmobilsoft.coffee.grpc.core.client.GrpcClientWrapper` és `hu.icellmobilsoft.coffee.grpc.core.client.exception.GrpcClientResponseException`: a kliens hívás-csomagoló és kivétele. A downstream státusz és trailerek a `getDownstreamStatus()` és a `getDownstreamTrailers()` metódussal érhetők el; nincsenek a cause-láncban.
+* `hu.icellmobilsoft.coffee.grpc.core.context`: a `GrpcContextPropagator` SPI, a `Scope`, a `GrpcContextAttacher` és a beépített `SessionIdPropagator` és `LanguagePropagator` (`@ApplicationScoped` CDI beanek).
+* `CoffeeContextServerInterceptor`, `CoffeeContextClientInterceptor` (csomag: `hu.icellmobilsoft.coffee.grpc.core.interceptor`): lásd <<common_core_coffee-grpc_context,Kontextus-propagáció>>.
+* `CoffeeServerRequestLogInterceptor`, `CoffeeServerResponseLogInterceptor`, `CoffeeClientRequestLogInterceptor`, `CoffeeClientResponseLogInterceptor` és a `hu.icellmobilsoft.coffee.grpc.core.log` (`ServiceMethodLogPolicy`, `RegisteredServiceMethodLogPolicy`, `PayloadLogBuffer`): lásd <<common_core_coffee-grpc_logging,Payload naplózás>>.
+
+[#common_core_coffee-grpc_context]
+.Kontextus-propagáció
+Szerverlánc kívülről befelé: tracing, metrika, `CoffeeContextServerInterceptor` (`GrpcInterceptorOrder.CONTEXT`), kérés- és válasz-log interceptor, felhasználói interceptorok prioritás szerint, legbelül a `CoffeeErrorServerInterceptor`.
+Kliens lánc: tracing, metrika, `CoffeeContextClientInterceptor`, kérés- és válasz-log interceptor.
+
+* Szerver: minden `GrpcContextPropagator.extract` a kérés fejlécéből építi a hívás `io.grpc.Context`-jét; ez a `GrpcContextKeys.CALL_CONTEXT` kulcs alá kerül (kikapcsolt propagáció esetén is). A lánc többi része és minden listener callback (`onMessage`, `onHalfClose`, `onReady`, `onCancel`, `onComplete`) ezzel a kontextussal és a propagátorok scope-jával fut; utána a korábbi MDC értékek és `Context` visszaáll, így értékek nem szivárognak át kérések között egy újrahasznált worker szálon.
+* `SessionIdPropagator`: `X-SID` fejléc, `GrpcContextKeys.SESSION_ID`, MDC kulcs `extSessionId`. Hiányzó vagy üres fejléc esetén generált azonosító kerül be.
+* `LanguagePropagator`: `X-LANGUAGE` fejléc, `GrpcContextKeys.LANGUAGE`, MDC kulcs `extLanguage`. Hiányzó fejléc esetén a nyelv hiányzik.
+* Kliens: az `inject` a hívás indulásakor fut. A forrás először a hívó szál `io.grpc.Context`-je, másodszor az MDC. Egy már meglévő fejlécet (például `GrpcClientHeaderHelper`-rel vagy stub interceptorral beállítottat) soha nem ír felül és nem duplikál. Kontextus nélkül nem ír fejlécet.
+* Aszinkron válasz (`onNext`, `onCompleted` vagy `onError` másik szálról): a hiba-interceptor a rögzített hívás-kontextust a `sendMessage` és a `close` köré csatolja, így a válasz-log és a hibaleképezés látja a hívás SID-jét és nyelvét.
+* Hatókör: a kontextus garantált az interceptorokra, a gRPC callbackekben szinkron futó szolgáltatáskódra és a fenti kimenő `sendMessage`/`close`-ra. A szolgáltatás által indított szálak nem öröklik az MDC-t; ott explicit át kell adni.
+* Quarkus egyesített szerver: a hívás Vert.x duplikált contextjén később futó kód (`runOnContext`, `@Blocking` workerből ütemezve is; Mutiny `emitOn` erre a contextre; `@RolesAllowed` Mutiny metódus aszinkron gRPC authentikációs identitás-ellenőrzés után) a hívás `io.grpc.Context`-jét látja a `CALL_CONTEXT`-tel, a propagátorok értékeivel és a hátralévő bejövő deadline-nal, és az onnan indított kliens hívás pontosan egy `X-SID` fejlécet küld a bejövő értékkel. Az MDC propagációja itt nem garantált. Ez hatókörhöz kötött támogatás, nem általános context-propagáció: más szálak és executorok nem kapnak contextet.
+* `coffee.grpc.propagation.enabled` (alapérték `true`). `false` esetén egyetlen propagátor sem olvas ki, csatol vagy injektál semmit; a `CALL_CONTEXT` ekkor is megvan, és a kivételleképezés is lefut, a nyelvet a kérés metaadatából olvasva, soha nem a szál MDC-jéből.
+
+.Saját propagátor
+A projekt propagátora egy `GrpcContextPropagator`-t megvalósító CDI bean, sorrendjét a `Prioritized` adja (a nagyobb érték előbb csatol és később zár; `Prioritized` nélkül 0; az `Integer.MAX_VALUE` - 100-tól felfelé a tartomány fenntartott).
+
+* Az `extract` csak a fejlécet olvassa, és a kibővített `Context`-et adja vissza.
+* Az `attach` legyen atomi, vagy dobás előtt görgesse vissza a saját részleges módosítását: a hibás `attach` nem ad `Scope`-ot, így semmi nem állítható vissza. A hibás `attach` naplózva kimarad.
+* A visszaadott `Scope` a propagátor saját kulcsainak előző állapotát állítja vissza, és csak azokét (az egész MDC-t soha nem törli vagy cseréli). A scope-ok fordított sorrendben zárnak; a dobó `close` naplózódik, a többi scope ettől még zár. A szerződést megszegő propagátor állapotot hagyhat a worker szálon.
+* Az `inject` csak hiányzó kulcsot ír.
+
+[#common_core_coffee-grpc_logging]
+.Payload naplózás
+A kérés és a válasz payload **alapból rejtett**: a naplósor a részek számát és a `[hidden]` szöveget tartalmazza, az üzenetből szöveg sem készül.
+
+* Szerver alapértékek: `coffee.grpc.log.server.request-size` és `coffee.grpc.log.server.response-size`: `0` rejtett (alapérték), pozitív érték a naplózott karakterek maximuma (a többi levágva, `...<truncated>` kerül a végére), `-1` korlátlan. Érvénytelen érték rejtett marad.
+* A szolgáltatás implementáció **metódusán** lévő `@LogSpecifier` irányonként (`target`) felülírja az alapértéket; az osztályszintű annotációt nem olvassa; ismételt annotáció támogatott. Irányonként az első olyan annotáció dönt, amelynek `target`-je tartalmazza az irányt; ezen a `noLog = true` erősebb a `maxEntityLogSize`-nál.
+* A `noLog` és a rejtett payload különbözik. A `@LogSpecifier(noLog = true)` a `target` szerinti irány(ok) kérés-sorát (`REQUEST`) és sikeres válasz-sorát (`RESPONSE`) **kikapcsolja**, `[hidden]` sem íródik, ahogy a REST loggerekben. A REST-től eltérően a sikertelen hívás ERROR sora (státuszkód és leírás, payload soha) megmarad. A `noLog` nem érinti az exception mapper naplóját, a metrikákat, a tracinget és magának a naplózásnak a figyelmeztetéseit. A rejtett payload (`maxEntityLogSize = 0` vagy a rejtett alapérték) megtartja a sort a részek számával és a `[hidden]` szöveggel.
+* A Java metódus neve a proto metóduséval azonos kell legyen, legfeljebb kis/nagybetűben eltérhet (a proto csomag eltérhet a Java csomagtól). Ha a nevek másként térnek el (`Get_Secret_Data` RPC, `getSecretData` Java metódus), a metódus nem oldható fel vagy túlterhelt, az annotációt (a `noLog`-ot is) nem olvassa, és a sorok `[hidden]` szöveggel íródnak, az alapértéktől függetlenül.
+* Hívásonként egy kérés-sor (a hívás befejezésekor vagy megszakításakor) és egy válasz-sor (lezáráskor). Sikeres lezárás INFO szinten naplóz; sikertelen lezárás ERROR szinten a státuszkódot és a leírást, soha nem a payloadot vagy az okot.
+* A naplózás sosem változtatja a hívást: hibás policy vagy üzenet-konverzió payload nélkül naplózódik, a hívás folytatódik.
+* Kliens: `coffee.grpc.log.client.request-size` / `response-size` ugyanazzal az értékszemantikával, alapérték `0` (rejtett); WildFly-on kulcsonként felülírja a `coffee.grpc.client._configKey_.request-log-size` / `response-log-size`. A kliensek nem olvassák a `@LogSpecifier`-t (a `noLog`-ot sem). A sikertelen hívás státuszkódja és leírása rejtett payload mellett is naplózódik.
+
+.Hibarészletek éles környezetben
+A mapperek `com.google.rpc.ErrorInfo` és `com.google.rpc.LocalizedMessage` részletet tesznek a státuszba.
+A `BusinessException` üzenete marad a státusz leírása.
+Technikai `INTERNAL` hiba (általános kivétel, technikai `BaseException`, nincs mapper, mapper-hiba) `PRODUCTION` project stage-ben az általános `Internal server error` leírást kapja, belső üzenet, osztálynév és stack trace nélkül. A be nem állított project stage `PRODUCTION`-nek számít.
+
+`com.google.rpc.DebugInfo` (stack trace) csak akkor kerül a válaszba, ha a `coffee.grpc.error.debug-info` értéke `true` (alapérték `false`), és a project stage nem `PRODUCTION`. Éles környezetben soha nem szabad bekapcsolni.
+
+[source,properties]
+----
+coffee.grpc.error.debug-info=true
+----
+
+[#common_core_coffee-grpc_passthrough]
+.Downstream státusz továbbengedése (nem szanitizált)
+A szolgáltatás által dobott (egy downstream stubból származó, el nem kapott) vagy az `onError(e)` hívásnál az `e` cause-láncában bárhol lévő `StatusRuntimeException` vagy `StatusException` minden project stage-ben változatlanul továbbmegy: a státusz, a leírás, a trailerek és a gazdag részletek, a downstream `DebugInfo`-t is beleértve, `PRODUCTION`-ben is eljutnak a klienshez.
+Ennek elkerüléséhez a downstream szolgáltatást a `GrpcClientWrapper`-en keresztül kell hívni (a `GrpcClientResponseException`-je leképeződik, nem szivárog ki), az elkapott státusz-kivételt az `onError` előtt a `GrpcClientResponseException.fromGrpcResponseException(e)` hívással át kell alakítani, vagy leképezett Coffee kivételt kell dobni. A státusz-kivétel `CoffeeUnmappedException`-be csomagolása nem segít.
+
+.Globális interceptorok (WildFly)
+A `@GrpcGlobalInterceptor` (`hu.icellmobilsoft.coffee.grpc.api.interceptor`) annotációval jelölt `ServerInterceptor` CDI bean a szerverre regisztrálódik, sorrendjét a `jakarta.enterprise.inject.spi.Prioritized#getPriority()` adja: a nagyobb érték kijjebb fut. `Prioritized` nélkül a prioritás 0; ajánlott érték a `GrpcInterceptorOrder.USER_DEFAULT` (1000).
+A felhasználói tartomány a (-1000, `Integer.MAX_VALUE` - 100) nyílt intervallum: a -1000 a Coffee hiba-interceptoré, a [`Integer.MAX_VALUE` - 100, `Integer.MAX_VALUE`] a platformé és a Coffee-é. Tartományon kívüli bean esetén a szerverindítás `IllegalStateException`-nel leáll.
 
 == coffee-grpc-protoc
 Segéd tool ami a proto -> class generálására szolgál.
@@ -50,83 +134,169 @@ ami a `com.salesforce.jprotoc.ProtocPlugin` rendszerbn fog szerepelni.
         </plugins>
     </build>
 ----
+NOTE: A `grpc-java` generátor, a `protoc-gen-grpc-java` 1.70.0 (a tesztelt összeállítás verziója) `@javax.annotation.Generated`-et ír a generált stubokba. A stubokat fordító modulnak ezért kell a `javax.annotation:javax.annotation-api` (például `1.3.2`, WildFly-n `provided`) a fordítási class path-on. Másik generátorverziónál nézd meg a generált forrást.
+
 Komplexebb minta a https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler[backend-sampler]
-projektben https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler/blob/main/api/api-grpc/api-grpc-stub-gen/pom.xml[található]. 
+projektben https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler/blob/main/api/api-grpc/api-grpc-stub-gen/pom.xml[található].
 
-== gRPC Server (coffee-grpc-server-extension)
-Modul egy gRPC szerver CDI kompatibilis implementaciója.
+[#common_core_coffee-grpc_wildfly-server]
+== gRPC Server (coffee-grpc-wildfly-server)
+A gRPC szerver WildFly adaptere (4.0.0-ban a `coffee-grpc-server-extension` új neve; a régi artifact megszűnt, relocation nélkül, a Java csomagok új helye `hu.icellmobilsoft.coffee.grpc.wildfly.server`).
 
-Felolvas minden `IGrpcService` implementáló osztályt
-és delegálja a `GrpcServerManager`-en keresztül a gRPC servicebe.
+[source,xml]
+----
+<dependency>
+    <groupId>hu.icellmobilsoft.coffee</groupId>
+    <artifactId>coffee-grpc-wildfly-server</artifactId>
+</dependency>
+----
+
+Felolvas minden `IGrpcService`-t implementáló CDI beant, a generált `BindableService` delegátoron keresztül beköti,
+és alkalmazásonként egy gRPC szervert indít a `GrpcServerManager`-rel.
+Az artifact hozza a Netty transzportot (`io.grpc:grpc-netty`), amely az alkalmazásba csomagolva fut.
 
 Implementált funkciók:
 
 * gRPC szerver konfiguráció, https://github.com/grpc/grpc-java/blob/master/netty/src/main/java/io/grpc/netty/NettyServerBuilder.java[NettyServerBuilder] alapon
 * MDC kezelés
-* Request/Response log, használható a <<common_core_coffee-rest_LogSpecifier,LogSpecifier>>
-annotációval a GRPC service method/class implementáción 
+* Request/Response log (alapból rejtett), használható a <<common_core_coffee-rest_LogSpecifier,LogSpecifier>>
+annotációval a GRPC service method implementáción (lásd <<common_core_coffee-grpc_logging,Payload naplózás>>)
 * Exception kezelés:
 ** Grpc status code mappelés
-*** Általános hiba: `hu.icellmobilsoft.coffee.grpc.server.mapper.GrpcGeneralExceptionMapper`
-*** BaseException hiba: `hu.icellmobilsoft.coffee.grpc.server.mapper.GrpcBaseExceptionMapper`
+*** Általános hiba: `hu.icellmobilsoft.coffee.grpc.core.exception.mapper.GrpcGeneralExceptionMapper` (a `coffee-grpc-core`-ból)
+*** BaseException hiba: `hu.icellmobilsoft.coffee.grpc.core.exception.mapper.GrpcBaseExceptionMapper` (a `coffee-grpc-core`-ból)
 ** Grpc header response dúsítás:
 *** Üzleti hibakód (`com.google.rpc.ErrorInfo`)
 *** Üzleti hibakód nyelvesítése request nyelvi kérése alapján (`com.google.rpc.LocalizedMessage`)
-*** Debug információk (`com.google.rpc.DebugInfo`)
+*** Debug információk (`com.google.rpc.DebugInfo`), csak `coffee.grpc.error.debug-info=true` esetén, `PRODUCTION` project stage-en kívül
+* Szerver TLS, opcionálisan kliens-tanúsítvánnyal
 
-=== Szerver thread pool
-A gRPC server fontos része a szál kezelés.
-Erre 2 megoldás készült:
+=== Életciklus
+A szerver az application scope inicializálásakor (`@Initialized(ApplicationScoped.class)`) szinkron, a deployment szálán épül fel és indul.
+Hibás konfiguráció, használható delegátor-konstruktor nélküli service, elutasított globális interceptor, hiányzó executor, TLS-fájl hiba vagy foglalt port esetén a deployment `IllegalStateException`-nel bukik, az üzenet megnevezi az okot; az addig lefoglalt erőforrások felszabadulnak.
+Sikeres deployment után a szerver figyel, így a `GrpcHealth` (lásd <<microprofile-health támogatás>>) a valós állapotot adja.
 
-* `ThreadPoolExecutor` - default thread pool:
-** Kezelése `coffee.grpc.server.threadpool.default` konfiguráción keresztül
-* `ManagedExecutorService` - jakartaEE managed thread pool:
-** Szerver által kezelt thread pool, context propagation support
+A szerver az application scope megszűnése előtt (`@BeforeDestroyed(ApplicationScoped.class)`) leáll: kíméletes leállítás (5 s), kényszerített leállítás (5 s), majd a szerver saját Netty event loopjainak (`coffee-grpc-boss-*`, `coffee-grpc-worker-*`) és a Netty globális event executorának leállítása, lépésenként legfeljebb 5 s. A megszakítást figyelmen kívül hagyó hívások mellett az undeploy kb. 5-10 s-mal tovább tart.
+Ha egy futó WildFly-ba történő deployment a gRPC szerver indulása után bukik el, a deployment visszagörgetődik, a szerver ugyanígy leáll, és a port felszabadul.
 
-.gRPC server configuration
+Ismert korlát (nincs javítva): ha a deployment a gRPC szerver indulása után a WildFly saját indulása vagy reloadja (szerverindítás vagy `:reload`) közben bukik el, például mert egy későbbi `@Initialized(ApplicationScoped.class)` observer, a CDI `Startup` esemény observere vagy egy `ServletContextListener` kivételt dob, a deployment FAILED állapotban marad, a beanjei nem szűnnek meg, és a gRPC listenere az undeployig tovább szolgálja ki a hívásokat.
+Ez a CLI `deploy` paranccsal felvett deploymenteket is érinti, a következő `:reload` vagy újraindítás után.
+Ilyenkor a WildFly szerverszintű readiness-e DOWN, az alkalmazás `GrpcHealth`-alapú readiness checkje viszont UP-ot jelez.
+Nem szabad arra támaszkodni, hogy az elbukott deployment leállt a kiszolgálással: a szerverszintű readiness a mérvadó, az elbukott deploymentet undeployolni kell, és az <<grpc-wildfly-operational-contract,éles üzemeltetési szerződés>> kontrolljait alkalmazni kell.
+
+A blokkoló, a deadline-t és a megszakítást figyelmen kívül hagyó handler a visszatéréséig foglalja az executor szálát.
+Ha undeploykor minden worker blokkolt, a megszakítás nem jut el a handlerekig (lásd <<grpc-server-overload>>); minden ilyen hívás ekkor egy `SEVERE ... WELD-000229` sort naplóz az `io.grpc.internal.SerializingExecutor`-ból. Az undeploy ettől még befejeződik; a blokkoló handlerek figyeljék a megszakítást, így ez elkerülhető.
+
+=== Szerver executor
+A service-hívások egy alkalmazás-definiált, konténer által kezelt executoron futnak, amelyet a library `@ManagedExecutorDefinition`-nel deklarál:
+`java:app/concurrent/coffeeGrpcServer`, `maxAsync` 32, alapértelmezett context service (CDI, naming és class loader kontextus a worker szálakon).
+Minden alkalmazás saját executort kap; nincs szükség WildFly-konfigurációra vagy JNDI erőforrásra. Az executort a konténer birtokolja, a Coffee sosem állítja le.
+
+A méretét az alkalmazás ugyanazzal az executor-névvel a saját `web.xml`-jében (vagy `web-fragment.xml`-jében) írhatja felül; a MicroProfile Config erre nem vonatkozik:
+
+[source,xml]
+----
+<managed-executor>
+    <name>java:app/concurrent/coffeeGrpcServer</name>
+    <max-async>64</max-async>
+</managed-executor>
+----
+
+NOTE: A `coffee.grpc.server.threadPool.*` kulcsok (saját `ThreadPoolExecutor`, `jakarta.active` a `java:jboss/ee/concurrency/executor/grpc` erőforrással) megszűntek, jelenlétük a deploymentet megállítja. Executor-mód kapcsoló nincs.
+
+[[grpc-server-overload]]
+==== Túlterhelés
+A managed executornak nincs sorkorlátja és nem utasít el: ha több hívás érkezik, mint amennyit a `maxAsync` worker kiszolgál, a backlog a memóriában nő, és késleltetésként jelenik meg, nem hibaként. Globális admission control és sorkorlát nincs.
+Elutasító vagy caller-runs politika nem megoldás: az elutasított gRPC task beragasztja a hívást, a caller-runs a service-kódot a Netty event loopon futtatja.
+
+* A `coffee.grpc.server.max-concurrent-calls-per-connection` (alapérték 100, pozitív egész; az 1-nél kisebb érték megállítja a deploymentet; korlátlan mód nincs) egy kapcsolat egyidejű RPC streamjeit korlátozza. Nem korlátozza a kapcsolatok számát és az executor task-sorát, és nem globális hívásszám-korlát. Hogy a kliens mit kezd a korlát feletti hívásokkal, a transzportjától és a konfigurációjától függ.
+* A lejárt vagy megszakított, még sorban álló hívás olcsó, de csak akkor kerül ki, amikor egy worker felveszi.
+* A deadline lejárta időben látszik, a kliens általi megszakítás viszont egy szabad workeren érkezik: ha minden worker blokkolt, addig késik, amíg egy handler vissza nem tér. A blokkoló handlerek figyeljék a deadline-t és a megszakítást (`Context.current().isCancelled()`); az ezeket figyelmen kívül hagyó handler megtartja a workerét.
+* A `maxAsync` haladja meg az egyszerre blokkolt handlerek várható számát, tartalékkal.
+* Monitorozás: a Coffee számolja az executor taskokat (submitted, pending, running, completed, rejected), és legfeljebb másodpercenként egyszer figyelmeztetést naplóz, ha a pending taskok száma eléri a `coffee.grpc.server.executor.pending-warning-threshold` értékét (alapérték 1000). A számlálók executor taskok (egy hívás egy vagy néhány task), nem hívások, a `pending` a Coffee nézete, nem a konténer sorhossza. A végső számlálók undeploykor naplózódnak.
+
+A managed executor nem túlterhelés-biztos. Visszamaradó túlterhelési kockázata csak az <<grpc-wildfly-operational-contract,éles üzemeltetési szerződés>> kötelező kontrolljaival elfogadható.
+
+[[grpc-wildfly-operational-contract]]
+=== Éles üzemeltetési szerződés
+A WildFly szerveradapter éles használatához e szakasz összes feltétele szükséges. Ezeket nem a Coffee biztosítja: a telepítésnek (load balancer, proxy, orkesztráció, üzemeltetés) kell kikényszerítenie őket.
+
+==== Elbukott deployment boot vagy `:reload` közben
+Az Életciklus szakaszban leírt ismert korlát miatt az alábbi kontrollok kötelezőek:
+
+* A fogyasztók nem érik el közvetlenül a Coffee gRPC listenert; csak a telepítés által vezérelt forgalomkapun keresztül érik el.
+* Forgalom csak sikeres deployment és sikeres szerverszintű readiness-ellenőrzés után engedhető rá (a `GrpcHealth`-alapú check önmagában nem elég).
+* Minden tervezett boot, újraindítás (szerver, JVM vagy konténer), `:reload` vagy deployment-művelet előtt a forgalmat el kell vonni.
+* A telepítés a saját környezetében ellenőrzi, hogy egy váratlan hibát (FAILED deploymentet, váratlan `:reload`-ot, újraindítást vagy undeployt) észlel-e, és mennyi ideig tart a forgalom elvonása.
+* A forgalom elvonásakor a meglévő HTTP/2 kapcsolatokat és streameket is le kell zárni; különben a nyitott streamek tovább kapják az üzeneteket.
+* A FAILED deploymentet explicit el kell távolítani (undeploy).
+* A helyreállítás, ahol szükséges, `:reload`-dal (vagy szerver-újraindítással) történik; a `:reload` nélküli undeploy, javítás és deploy nem állítja helyre megbízhatóan a szervert.
+* A forgalmat csak sikeres helyreállítás után szabad újra ráengedni.
+
+==== Túlterhelési kontrollok
+A service-hívások az alkalmazás executorán futnak (`maxAsync` alapértéke 32), kapcsolatonként alapértelmezetten legfeljebb 100 egyidejű hívással, globális sorkorlát nélkül (lásd <<grpc-server-overload>>). A telepítésnek az alábbiak mindegyikét biztosítania kell:
+
+* kikényszeríthető, összesített forgalomkorlátozás (az összes kapcsolatra és kliensre),
+* véges kliens-deadline-ok,
+* kontrollált, backoffos retry,
+* korlátos pufferelés a szerver előtt,
+* a várható backloghoz illő üzenetméret-korlátok és heap-konfiguráció,
+* a `maxAsync` alkalmazásspecifikus méretezése az alkalmazás handlereihez,
+* a pending executor taskok (a `pending-warning-threshold` figyelmeztetéssel együtt), a heap és a metaspace monitorozása,
+* annak ellenőrzése, hogy a tartós terhelés a telepítés által saját magára ellenőrzött üzemi burkolón belül marad.
+
+A kapcsolatok lezárása nem szabadítja fel azonnal a handlereket futtató workereket.
+
+==== Az alkalmazás cseréje (WAR-ba csomagolt Netty)
+A WildFly adapterek a Nettyt (`io.grpc:grpc-netty`) az alkalmazásba csomagolják. Ha Netty-kód fut a konténer egy request szálán, az adott szál `InternalThreadLocalMap`-je megtarthatja az undeployolt deployment osztálybetöltőjét; redeployonként egy osztálybetöltő halmozódhat fel, és a gRPC kliens és szerver leállítása ezt nem szünteti meg.
+Ezért egy Coffee gRPC alkalmazás éles cseréjéhez WildFly `:reload` vagy JVM-, illetve konténer-újraindítás szükséges; előtte a fenti módon el kell vonni a forgalmat.
+Korlátlan hot redeploy nem támogatott, és a WildFly privát Netty modulja nem támogatott alternatíva.
+
+==== Osztálybetöltő-megtartás undeploy után
+A WildFly default managed executora által létrehozott pool-szál megtartja a feladatot beküldő deployment biztonsági kontextusát, amely megtartja az undeployolt osztálybetöltőt; a hatást a pool mérete korlátozza.
+Ezen felül undeploy után egy azonosítatlan okú, megtartott osztálybetöltő maradhat.
+A Coffee nem állítja, hogy mentes az osztálybetöltő-megtartástól.
+
+=== Konfiguráció
+MicroProfile Config kulcsok, kebab-case; az időtartamok ISO-8601 formátumúak (`PT30S`, `PT5M`).
+
+.gRPC szerver konfiguráció
 [source,yaml]
 ----
 coffee:
   grpc:
     server:
-      port: 8199 # default 8199
-      maxConnectionAge: 60000000 # nano seconds, default Long.MAX_VALUE
-      maxConnectionAgeGrace: 60000000 # nano seconds, default Long.MAX_VALUE
-      maxInboundMessageSize: 4194304 # Byte, defult 4 * 1024 * 1024 (4MiB)
-      maxInboundMetadataSize: 8192 # Byte, default 8192 (8KiB)
-      maxConnectionIdle: 60000000 # nano seconds, default Long.MAX_VALUE
-      keepAliveTime: 5 # minutes, default 5
-      keepAliveTimeout: 20 # seconds, default 20
-      permitKeepAliveTime: 5 # minutes, default 5
-      permitKeepAliveWithoutCalls: false # default false
-      threadPool:
-        default:
-          corePoolSize: 64 # default 32
-          maximumPoolSize: 64 # default 32
-          keepAliveTime: 60000 # milliseconds, default 0
-        jakarta:
-          active: true # default false <1>
-----
-<1> if `true` then `coffee.grpc.server.threadpool.default` ignored
-
-A `ManagedExecutorService` thread pool esetében további Wildfly konfigurációra van szükség.
-
-.Wildfly gRPC managed executor service konfiguráció
-[source,xml]
-----
-<managed-executor-services>
-    <managed-executor-service name="grpc" jndi-name="java:jboss/ee/concurrency/executor/grpc" context-service="default" hung-task-termination-period="0" hung-task-threshold="60000" core-threads="${env.MANAGED_EXECUTOR_SERVICE_GRPC_CORE_THREADS,managed-executor-service.grpc.core-threads:16}" keepalive-time="5000"/>
-</managed-executor-services>
+      port: 8199 # alapérték 8199
+      max-connection-age: PT1H # alapérték: korlátlan
+      max-connection-age-grace: PT30S # alapérték: korlátlan
+      max-connection-idle: PT10M # alapérték: korlátlan
+      keep-alive-time: PT5M # alapérték PT5M
+      keep-alive-timeout: PT20S # alapérték PT20S
+      permit-keep-alive-time: PT5M # alapérték PT5M
+      permit-keep-alive-without-calls: false # alapérték false
+      max-inbound-message-size: 4194304 # bájt, alapérték 4 MiB
+      max-inbound-metadata-size: 8192 # bájt, alapérték 8 KiB
+      max-concurrent-calls-per-connection: 100 # alapérték 100
+      executor:
+        pending-warning-threshold: 1000 # executor taskok, alapérték 1000
+      tls:
+        cert-chain: /path/server.pem # PEM tanúsítványlánc
+        private-key: /path/server.key # PEM PKCS#8 privát kulcs
+        trust-cert: /path/client-ca.pem # PEM, csak OPTIONAL vagy REQUIRE client-auth mellett
+        client-auth: NONE # NONE (alapérték), OPTIONAL, REQUIRE
 ----
 
-Ez a konfiguráció a https://github.com/i-Cell-Mobilsoft-Open-Source/docker-wildfly[docker-wildfly] MicroProfile image-ekben érhető el a 3.1-es verziótól kezdve.
+Az értékek a deploymentkor validálódnak; érvénytelen vagy ellentmondó érték a kulcs nevével megállítja a deploymentet.
+A Coff:ee 3.x camelCase kulcsai (`maxConnectionAge`, `keepAliveTime`, ...) és minden `threadPool.*` kulcs a helyettesítő nevével megállítja a deploymentet; nincs tartalék (a mértékegység-változásokat lásd a 4.0.0 migrációs leírásban).
 
-* A jndi-name-nek meg kell egyeznie a példában szereplővel (`java:jboss/ee/concurrency/executor/grpc`).
-* A minimális szálak számát (`core-threads`) a példában látható módon lehet paraméterezni a `MANAGED_EXECUTOR_SERVICE_GRPC_CORE_THREADS` környezeti változóval vagy a `managed-executor-service.grpc.core-threads` MicroProfile paraméter segítségével.
+.TLS
+A TLS akkor aktív, ha a `tls.cert-chain` és a `tls.private-key` meg van adva (mindkettő vagy egyik sem). Nélkülük a szerver plaintext; a `tls.trust-cert` vagy a `tls.client-auth` nélkülük hiba, így TLS-beállítás sosem esik csendben vissza plaintextre.
+`client-auth`: a `NONE` nem kér kliens-tanúsítványt, az `OPTIONAL` kér, és a `tls.trust-cert` által kiadott tanúsítványt hitelesíti (tanúsítvány nélküli kliens anonimként kiszolgálva), a `REQUIRE` elutasítja az ilyen tanúsítvány nélküli klienst.
+Az `OPTIONAL` és a `REQUIRE` megköveteli, a `NONE` nem engedi a `tls.trust-cert`-et. Nem olvasható vagy nem értelmezhető fájl megállítja a deploymentet.
+A kliens-tanúsítvány a service számára a `Grpc.TRANSPORT_ATTR_SSL_SESSION` hívás-attribútumon keresztül érhető el; a Coffee ez alapján nem végez jogosultságkezelést.
 
-Minta alkalmazás: https://github.com/i-Cell-Mobilsoft-Open-Source/backend-sampler/tree/main/sample/sample-grpc-server-service[sample-grpc-server-service]
-
-== gRPC client (coffee-grpc-client-extension)
+[#common_core_coffee-grpc_wildfly-client]
+== gRPC client (coffee-grpc-wildfly-client)
 Támogatást tartalmaz egy gRPC kliens megvalósítására.
 Ezek közé tartozik:
 
@@ -141,12 +311,25 @@ coffee:
   grpc:
     client:
       _configKey_:
-        host: localhost # default localhost
-        port: 8199 # default 8199
-        maxInboundMetadataSize: 8192 # Bytes, default 8192 (8KiB)
-        requestLogSize: 1000 # Characters, default 1000
-        responseLogSize: 1000 # Characters, default 1000
+        host: localhost # alapértelmezett localhost
+        port: 8199 # alapértelmezett 8199
+        max-inbound-metadata-size: 8192 # Bájt, alapértelmezett 8192 (8KiB)
+        plain-text: false # alapértelmezett false: TLS. Plaintext csak explicit true értékkel
+        tls:
+          trust-cert: /path/to/ca.pem # A megbízható tanúsítványok PEM fájlja, alapértelmezett: a rendszer trust store-ja; plain-text=true mellett nem engedett
+        authority: svc.example.org # opcionális authority felülírás, ez a szerver tanúsítványával ellenőrzött host név is
+        deadline: PT30S # opcionális ISO-8601 alapértelmezett deadline, csak ha a hívónak nincs saját vagy örökölt gRPC Context deadline-ja
+        request-log-size: 1000 # Karakter, 0 rejtett, -1 korlátlan; alapértelmezett: coffee.grpc.log.client.request-size, majd 0 (rejtett)
+        response-log-size: 1000 # Karakter, 0 rejtett, -1 korlátlan; alapértelmezett: coffee.grpc.log.client.response-size, majd 0 (rejtett)
 ----
+
+* Minden `@GrpcClient(configKey)` injekciós pont konfigurációja a deploykor validálódik (`AfterDeploymentValidation`), az injektált típustól függetlenül; hibás érték, ellentmondó TLS beállítás vagy régi camelCase kulcs (`maxInboundMetadataSize`, `requestLogSize`, `responseLogSize`) a deployt megállítja. A csatornák lustán, az első használatkor jönnek létre.
+* Támogatott injektálási típusok: a generált blocking stub és az `io.grpc.ManagedChannel`. Kliens tanúsítvány (mTLS) beállítás nélkül a kliens `client-auth=REQUIRE` szervert nem tud elérni.
+* Konfigurációs kulcsonként egy csatorna van, a kulcs minden injekciós pontja osztozik rajta. A kliens mindig a Netty NIO transzportot használja (`io.grpc:grpc-netty`, a modul függősége, amelyet az alkalmazásnak a class path-on kell tartania), akármilyen más transzport (`grpc-netty-shaded`, OkHttp) van jelen, egyetlen, a Coffee birtokában lévő, alkalmazás-hatókörű event loop csoporttal (`coffee-grpc-client-*` szálak).
+* Erőforrás-tulajdon: a Coffee azt zárja le, amit létrehoz (az injektált csatornákat és a saját event loop csoportját), az alkalmazás leállásakor, korlátos kíméletes, majd kényszerített leállítással; az injektált `ManagedChannel`-t ne állítsuk le. Az alkalmazás által saját maga létrehozott csatorna vagy event loop csoport az alkalmazásé, azt neki kell lezárnia.
+* Globális kliens interceptor nem injektálhat mohón `@GrpcClient` stubot vagy csatornát (a csatorna az interceptoraival együtt jön létre, ezért ez `IllegalStateException`-nel elbukik); `Instance<Stub>`-ot vagy `Provider<Stub>`-ot kell injektálni, és a hívás pillanatában lekérni.
+* A metrika és a tracing a `coffee-grpc-metrics-micrometer` és a `coffee-grpc-traces-mptelemetry` `@GrpcGlobalInterceptor` beanjei (`Prioritized` MAX-20 és MAX-10); a szükséges `MeterRegistry`-t lásd: <<grpc-wildfly-server-telemetry>>.
+* Ha egy bean azonos konfigurációs kulccsal előbb `@GrpcClient` stubot, majd `@GrpcClient` `ManagedChannel`-t injektál, a Weld `WELD-000018` körkörös injekciós figyelmeztetést naplóz. Mindkettő ugyanazt a csatornát használja, funkcionális hatás nem ismert, de a figyelmeztetés általános ártalmatlansága nem bizonyított.
 
 .CDI inject DummyServiceGrpc haszálata
 [source,java]
@@ -166,49 +349,24 @@ DummyResponse helloResponse = GrpcClientWrapper.call(stub::getDummy, dummyReques
 ----
 <1> Konfigurációs kulcs a csatlakozási paraméterekről (pl. szerver host és port)
 <2> Generált service Stub
-<3> Grpc header bővítés
-<4> gRPC service hívás + hibakezelés
+<3> Grpc header bővítés (opcionális: a context interceptor az aktuális kontextus `X-SID` és `X-LANGUAGE` fejlécét automatikusan hozzáadja)
+<4> gRPC service hívás + hibakezelés (`hu.icellmobilsoft.coffee.grpc.core.client.GrpcClientWrapper`); sikertelen hívás esetén `hu.icellmobilsoft.coffee.grpc.core.client.exception.GrpcClientResponseException` kivételt dob
 
 == gRPC Tracing
 gRPC szerver és kliens opcionálisan aktiválhat interceptorokat tracing adatok szolgáltatására.
-Ehhez csak a maven dependency bekötése szükséges:
-
-.enable gRPC server https://github.com/eclipse/microprofile-opentracing[microprofile-opentracing] implementation
-[source,xml]
-----
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-server-extension</artifactId>
-</dependency>
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-opentracing</artifactId>
-</dependency>
-----
+Ehhez csak a maven dependency bekötése szükséges.
+A `coffee-grpc-traces-mpopentracing` modul 4.0.0-ban megszűnt, helyette a `coffee-grpc-traces-mptelemetry` használható:
 
 .enable gRPC server https://github.com/eclipse/microprofile-telemetry implementation
 [source,xml]
 ----
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-server-extension</artifactId>
+    <artifactId>coffee-grpc-wildfly-server</artifactId>
 </dependency>
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-telemetry</artifactId>
-</dependency>
-----
-
-.enable gRPC client https://github.com/eclipse/microprofile-opentracing[microprofile-opentracing] implementation
-[source,xml]
-----
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-client-extension</artifactId>
-</dependency>
-<dependency>
-    <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-opentracing</artifactId>
+    <artifactId>coffee-grpc-traces-mptelemetry</artifactId>
 </dependency>
 ----
 
@@ -217,20 +375,47 @@ Ehhez csak a maven dependency bekötése szükséges:
 ----
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-client-extension</artifactId>
+    <artifactId>coffee-grpc-wildfly-client</artifactId>
 </dependency>
 <dependency>
     <groupId>hu.icellmobilsoft.coffee</groupId>
-    <artifactId>coffee-grpc-tracing-telemetry</artifactId>
+    <artifactId>coffee-grpc-traces-mptelemetry</artifactId>
 </dependency>
 ----
 
 Ha nincs dependency szinten bekötve az adott tracing modul akkor a szerver/kliens működés az eredeti,
 csak nem szolgáltat tracing adatot.
 
+[[grpc-wildfly-server-telemetry]]
+=== Metrika és tracing WildFly-on
+Ha a `coffee-grpc-metrics-micrometer` és/vagy a `coffee-grpc-traces-mptelemetry` a class path-on van, a `ServerMetricsInterceptor` (`GrpcInterceptorOrder.WILDFLY_METRICS`) és a `GrpcServerTelemetryProducer` interceptora (`GrpcInterceptorOrder.WILDFLY_TRACING`) `@GrpcGlobalInterceptor` beanként regisztrálódik: legkívül a tracing, utána a metrika, majd a Coffee kontextus- és log-interceptorai. Minden hívás egyszer számolódik és egyszer kerül trace-be.
+
+Mérők (tagek: `method`, `methodType`, `service`; a timereken a `status` is):
+
+* `coffee_grpc_server_requests_received_messages`, `coffee_grpc_client_requests_sent_messages`, `coffee_grpc_client_responses_received_messages`: üzenetenként egy.
+* `coffee_grpc_server_responses_sent_messages`: a szerver által továbbadott válaszüzenetenként egy (a `ServerCall.sendMessage` normálisan visszatért); nem igazolja a kliensnek való kézbesítést, és nincs `status` tagje. A 2 üzenetet küldő, majd hibával záruló stream 2-t számol, az üzenet nélkül hibázó hívás 0-t. A 4.0.0 előtt a lezárt hívásokat számolta (lásd a 4.0.0 migrációs leírást).
+* `coffee_grpc_server_processing_duration_seconds`, `coffee_grpc_client_processing_duration_seconds`: hívásonként egy rögzítés a végső státusszal tagelve (a kliens által megszakított szerverhívás `CANCELLED`); hívásszámként a timer `_count` értékét kell használni. Az időtartamot a `MeterRegistry` monoton órája méri (`Timer.Sample`), így a falióra változása nem befolyásolja.
+
+WildFly beállítás (példa WildFly 41.0.1-re, `standalone-microprofile.xml`):
+
+* A metrikához `MeterRegistry` bean kell. A gyári `standalone-microprofile.xml`-ben nincs micrometer subsystem; fel kell venni egy registryvel, például
+`/extension=org.wildfly.extension.micrometer:add`, `/subsystem=micrometer:add(exposed-subsystems=["*"])`, `/subsystem=micrometer/registry=prometheus:add(context=/prometheus, security-enabled=false)`, majd `reload`. A registryt a management interfész szolgálja ki a `/prometheus` útvonalon (alapból a 9990-es porton); a `/metrics` végpont a külön MicroProfile metrics subsystem, abban nincs gRPC sor.
+Az alkalmazás a szerver Micrometer API-ját importálja (`WEB-INF/jboss-deployment-structure.xml`: `<module name="io.micrometer" services="import"/>`), és nem csomagol `micrometer-*.jar`-t.
+* A tracing a WildFly `opentelemetry` subsystemét használja (exporter endpoint, sampler), és az alkalmazás MicroProfile Config-jában `otel.sdk.disabled=false` kell; `opentelemetry-api`/`opentelemetry-context` jart nem kell csomagolni.
+* A `coffee-grpc-traces-mptelemetry` a `coffee-module-mp-telemetry`-n keresztül behozza a `coffee-rest`-et, vele a `resteasy-core`/`resteasy-core-spi`-t. WildFly-on WAR-ba csomagolva ezek a deploymentet `WELD-001408 ... ResteasyConfiguration` hibával megállítják. Ki kell zárni őket a WAR-ból (a RESTEasy-t a WildFly adja), például a `maven-war-plugin` `<packagingExcludes>WEB-INF/lib/resteasy-*.jar,WEB-INF/lib/jboss-jaxrs-*.jar</packagingExcludes>` beállításával; a gRPC láncnak és az egyszerű JAX-RS végpontoknak nincs rájuk szükségük. A `coffee-rest` JAX-RS funkcióinak (például a providereinek) e kizárással együtt történő használata nincs lefedve.
+
+== Ismert korlátok
+Egyik sem ígéret későbbi funkcióra.
+
+* WildFly szerver: `grpc.health.v1` szolgáltatás nincs; lásd még az Életciklus szakasz korlátját és a <<grpc-server-overload>> szakaszt.
+* WildFly kliens: kliens tanúsítvány (mTLS), retry, keepalive és idle timeout beállítás nincs; async vagy future stub injektálás nincs.
+* A TLS kulcs- és tanúsítványcsere nincs lefedve.
+* Quarkus extension: a natív image működése egyetlen tesztfogyasztóra és rögzített toolchainre igazolt (Quarkus 3.40.2, Mandrel 25.0.5.1, konténeres build); ez nem általános támogatási vállalás, és más Coffee modulok (például etcd, ActiveMQ) natív használata nincs lefedve. Egyedi kódgenerálás nincs; a hot reload és a Dev UI nincs lefedve.
+* Az `AuthenticationCompletionException` és az `AuthenticationRedirectException` útját csak szintetikus tesztek fedik le; valós hitelesítési mechanizmussal a viselkedésük nem garantált.
+
 == coffee-dto/coffee-dto-xsd2proto
 Coff:ee általános XSD leírók (`coffee-dto-xsd` modul) schema2proto generált
-és egyéb kézi proto fájlok gyűjtője. 
+és egyéb kézi proto fájlok gyűjtője.
 Ezt a csomag szolgál a Coff:ee proto fájlok használatához,
 hogy a projektek ne generálják újea a Coff:ee proto fájlokat.
 
@@ -257,6 +442,7 @@ ami az interface CDI implementációjának delegálja a grpc hívásokat.
 == microprofile-health támogatás
 
 A *GrpcHealth* ellenőrzi, hogy a gRPC szerver elérhető-e.
+Akkor UP, ha a szerver figyel és nincs leállítva. A szerver a deployment alatt indul, így a közvetlenül a deployment utáni ellenőrzés a valós állapotot adja; `@Readiness` vagy `@Startup` checkként is előállítható.
 
 .Startup példa
 [source,java]
@@ -282,3 +468,85 @@ public class GrpcHealthCheck {
     }
 }
 ----
+
+[#common_core_coffee-grpc_quarkus]
+== Quarkus extension (coffee-grpc-extension)
+
+A `hu.icellmobilsoft.coffee.quarkus:coffee-grpc-extension` extension a `coffee-grpc-core` modult köti be a Quarkus gRPC extensionbe (`quarkus-grpc`). Csak a runtime artifactot kell deklarálni; a `coffee-grpc-extension-deployment` artifactot a Quarkus oldja fel.
+
+[source,xml]
+----
+<dependency>
+    <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+    <artifactId>coffee-grpc-extension</artifactId>
+</dependency>
+----
+
+Regisztrálja:
+
+* a Coffee szerver interceptorokat (context, request log, response log, error) Quarkus global szerver interceptorként, `Prioritized` szerinti sorrendben;
+* egy bejövő deadline interceptort (`Integer.MAX_VALUE` - 59, közvetlenül a Quarkus `@Blocking` átadáson kívül), amely a Coffee context interceptor számára kiolvassa a `grpc-timeout` értékét (lásd <<grpc-quarkus-deadline>>);
+* a Coffee kliens interceptorokat (context, request log, response log) `@io.quarkus.grpc.GlobalInterceptor` kliens interceptorként;
+* a `CoffeeExceptionHandlerProvider` osztályt alapértelmezett `io.quarkus.grpc.ExceptionHandlerProvider`-ként (a Coffee error interceptoron kívüli hibák a Coffee `ExceptionHandler`-en mennek át; a Quarkus security kivételek megtartják a natív státuszkódjukat);
+* az alkalmazás `@GrpcGlobalInterceptor` annotációval jelölt szerver interceptorait global szerver interceptorként. Csak bean osztály támogatott: a `@Produces @GrpcGlobalInterceptor` metódus vagy mező a build hibájához vezet.
+
+Csak az egyesített (Vert.x HTTP) szerver mód támogatott, lásd <<grpc-quarkus-server-mode>>. A service-ek a Quarkus kódgenerálást (Mutiny vagy klasszikus stub) vagy más protoc verzióval generált stubokat használnak. A Coffee DTO üzenetek a `quarkus.generate-code.grpc.scan-for-imports=com.google.protobuf:protobuf-java,com.google.api.grpc:proto-google-common-protos,hu.icellmobilsoft.coffee:coffee-dto-xsd2proto` beállítással és a `coffee-dto-stub-gen` függőséggel importálhatók. A kulcs felülírja a Quarkus alapértelmezett listáját, ezért az első két elemnek maradnia kell.
+
+A transzportot (portok, TLS, üzenet- és metadata-méretek, keepalive, kliens célok, deadline-ok) a natív Quarkus kulcsok konfigurálják (`quarkus.grpc.server.*`, `quarkus.grpc.clients.*`, az egyesített szervernél a `quarkus.http.*`), a kliens injektálása pedig `@io.quarkus.grpc.GrpcClient`-tel történik. Érvényes Coffee kulcsok: `coffee.grpc.log.server.request-size` / `response-size`, `coffee.grpc.log.client.request-size` / `response-size` (csak globális), `coffee.grpc.propagation.enabled` és `coffee.grpc.error.debug-info`, ugyanazokkal az alapértékekkel, mint WildFly-on. A WildFly telemetria modulok (`coffee-grpc-metrics-micrometer`, `coffee-grpc-traces-mptelemetry`) nem részei az extensionnek.
+
+BOM sorrend: a gRPC, protobuf és Netty verziókat a Quarkus platform (`io.quarkus.platform:quarkus-bom`) birtokolja. A `quarkus-bom`-ot a Coffee BOM-ok elé kell importálni, és a `coffee-bom-all` nem kerülhet elé (lásd a 4.0.0 migrációs leírást).
+
+.Megjegyzések és korlátok
+* Kliens TLS privát CA-val: a tesztelt beállításban (Quarkus 3.40.2, alapértelmezett gRPC kliens) a kliens a szerver CA-jában a `quarkus.grpc.clients.<név>.ssl.trust-store` kulccsal (PEM fájl) bízott meg; nem megbízott CA esetén a hívás `UNAVAILABLE`-lel végződött. A `tls.*` és `tls-configuration-name` kliens kulcsok ebben a beállításban nem érvényesültek.
+* Natív image: a Quarkus csak az általa támogatott Mandrel/GraalVM verziót fogadja el (a Quarkus 3.40.2 elutasítja a 23.x-et, 25.x kell); a `quarkus.native.container-build=true` a hozzá tartozó builder image-et használja. Az extension a `@GrpcService` osztályokat reflexióra regisztrálja (a `@LogSpecifier` szabály a metódusaikat olvassa), a `RandomUtil`-t (session id generátor) pedig futásidőben inicializálja.
+* A `@LogSpecifier` működik a Quarkus által generált Mutiny szolgáltatásokon és a `BindableService` implementációkon; a Coffee naplózási szabály a saját szolgáltatásosztályod annotációját olvassa, nem a generált burkoló beanét.
+* A Quarkus leálláskor alapból nem várja meg a futó gRPC hívásokat; kíméletes leállításhoz állítsd be a `quarkus.shutdown.timeout`-ot (például `10s`).
+* Quarkus alkalmazásban a gRPC metrikákat a `quarkus-micrometer` adja (`grpc_server_*`). A `coffee-grpc-metrics-micrometer` a WildFly modul: Quarkuson egy második családot, a `coffee_grpc_server_*`-t adja ugyanazokkal a növekedésekkel (a státusz címke neve `status`, nem `statusCode`).
+* Az alkalmazás kliens interceptoraihoz `@io.quarkus.grpc.GlobalInterceptor` (vagy `@RegisterClientInterceptor`) kell; a `@GrpcGlobalInterceptor` Quarkuson önmagában csak szerver interceptort regisztrál.
+* A Quarkus induláskor figyelmeztet a nem használt interceptorokra, és ebben a Coffee és a `@GrpcGlobalInterceptor` interceptor osztályok is szerepelnek; ezek használatban vannak, a figyelmeztetés figyelmen kívül hagyható.
+* Quarkuson az interceptor prioritások nincsenek validálva.
+* A Coffee error interceptor felett futó alkalmazás interceptor által dobott hiba az event loopon `UNKNOWN` státusszal zárul; `@Blocking` metóduson a hívás csak a kliens deadline-nál ér véget. A service egyik esetben sem hívódik meg.
+* A más kivételbe ágyazott és `onError`-nak átadott `StatusRuntimeException` a saját státuszát tartja meg.
+* Az alkalmazás saját `ExceptionHandlerProvider`-e lecseréli a Coffee providert: a Coffee error interceptoron kívüli hibák leképezése, a hibával záruló Mutiny `Uni`/`Multi` service-eket is beleértve, az alkalmazás feladata lesz. A natív alapértelmezett konverzióval egy `BusinessException` ekkor `UNKNOWN` státusszal, a leírásban a kivétel osztályával és üzenetével jut a klienshez, production módban is. A lecserélés helyett delegáljon a `CoffeeExceptionHandlerProvider`-re, vagy terjessze ki azt.
+* A trace id nem megbízhatóan van a Coffee naplósorok MDC-jében (a Quarkus tracing interceptor a Coffee log interceptorokon belül fut): a request naplósorban nincs, a response naplósorban lehet.
+* Worker szálra vagy más executorra végzett `emitOn` vagy `runSubscriptionOn` után ott az MDC és a gRPC `Context` üres; a Coffee hibaleképezését és naplózását ez nem érinti. A hívás Vert.x contextjére végzett `emitOn`-t lásd: <<common_core_coffee-grpc_context,Kontextus-propagáció>>.
+
+[[grpc-quarkus-server-mode]]
+=== Támogatott szerver mód (csak egyesített szerver)
+
+A kiadás Quarkus platformjával (Quarkus 3.40.2, grpc-java 1.81.0) a külön gRPC szervert érinti a CVE-2026-47244 grpc-java része (a `NettyServerHandler` a helyi HTTP/2 stream-limitet csak a SETTINGS keret kliens általi nyugtázása után érvényesíti; javítva a grpc-java 1.82.4 / 1.83.1 verzióban). Ezért egy Coffee Quarkus szervernek `quarkus.grpc.server.use-separate-server=false` beállítással kell futnia: a gRPC-t a Vert.x gRPC szerver szolgálja ki a Quarkus HTTP szerveren. Ez verzióhoz kötött támogatási korlátozás; a grpc-java 1.81.0 ettől nem lesz javított.
+
+* Az extension a `quarkus.grpc.server.use-separate-server` futásidejű alapértékét `false`-ra állítja (Quarkus alapérték: `true`). Az explicit értékek (`application.properties`, profilok, például `%prod.`, a `QUARKUS_GRPC_SERVER_USE_SEPARATE_SERVER` környezeti változó, system property-k) a szokásos sorrendben érvényesülnek.
+* Runtime init alatt, a gRPC szerver inicializálása előtt az extension ellenőrzi az effektív konfigurációt. Ha a `quarkus.grpc.server.use-separate-server`, a `quarkus.grpc.server.xds.enabled` vagy a `quarkus.grpc.server.in-process.enabled` értéke `true`, az indulás `ConfigurationException`-nel elbukik (`Coffee gRPC: quarkus.grpc.server.use-separate-server=true is not supported: ...`); listener nem bindol, és semmilyen beállítást nem ír felül. A Quarkus az xDS és az in-process szervert csak külön módban indítja, ezért ezek nem érhetők el; az in-process csatornát igénylő teszteknek a HTTP portot kell használniuk.
+* A csak kliens alkalmazásokat (nincs gRPC service) nem ellenőrzi. Az xDS kliensre (`quarkus.grpc.clients.*.xds`) a korlátozás nem vonatkozik.
+* A `quarkus.grpc.server.use-separate-server=false` legyen explicit beállítva: a Quarkus a generált Kubernetes manifest gRPC portjához ennek a kulcsnak a build-time értékét használja, így nélküle a manifestben a nem használt külön port is megjelenhet.
+
+Eltérések a külön szerverhez képest:
+
+[cols="1,2,3",options="header"]
+|===
+|Téma |Külön szerver (már nem támogatott) |Egyesített szerver (kötelező)
+|Port, host |`quarkus.grpc.server.port` (9000), `test-port` (9001), `host` |`quarkus.http.port` (8080), `test-port` (8081), `quarkus.http.host`; a klienseknek a HTTP portot kell célozniuk.
+|Plain text, TLS, ALPN |`quarkus.grpc.server.plain-text`, `ssl.*`, `transport-security.*`, `alpn` |Figyelmen kívül marad. A TLS, mTLS és ALPN a HTTP szerverből jön (`quarkus.http.ssl.*`, TLS registry, `quarkus.http.insecure-requests`); a plain text h2c a HTTP porton. A HTTPS porton PEM tanúsítvánnyal (`quarkus.http.ssl.certificate.files`, `quarkus.http.ssl.certificate.key-files`) beállított szerveroldali TLS tesztelt; az mTLS, a TLS registry (`quarkus.tls.*`) és más key store formátumok nem.
+|HTTP/2 és kapcsolat beállítások |`quarkus.grpc.server.netty.*` (keep-alive), `handshake-timeout`, `instances` |Figyelmen kívül marad. A HTTP szerver beállításai érvényesek (`quarkus.http.limits.*`, idle timeout). gRPC keep-alive pinget a Coffee nem konfigurál.
+|Maximális bejövő üzenetméret |alapérték 4 MiB |alapérték 256 KiB (262144 bájt); a `quarkus.grpc.server.max-inbound-message-size` továbbra is érvényes. A nagyobb üzenet `RESOURCE_EXHAUSTED`-del elutasításra kerül: 256 KiB-nál nagyobb üzenetekhez növelni kell.
+|Metadata (headerek) |`quarkus.grpc.server.max-inbound-metadata-size` |Figyelmen kívül marad. A HTTP/2 szerver `MAX_HEADER_LIST_SIZE=8192` értéket hirdet; a `quarkus.http.limits.max-header-list-size` módosítja.
+|Streamek és kapcsolatok |grpc-netty `NettyServerHandler` (érinti a CVE-2026-47244) |Vert.x HTTP/2 a Netty `codec-http2` felett. A `quarkus.http.limits.max-concurrent-streams` (Vert.x alapérték 100), a `max-connections` és a `rst-flood-*` érvényes.
+|REST és gRPC |külön szerverek |Egy HTTP szerver és port a REST-nek és a gRPC-nek (az `application/grpc` kérések a gRPC-hez kerülnek); a HTTP szintű limitek mindkettőre vonatkoznak. A HTTP filterekkel és route policy-kkal való együttműködés nincs lefedve.
+|Biztonság |csak egyedi gRPC security mechanizmusok; a HTTP permission policy-k nem vonatkoznak a gRPC-re |A Quarkus a HTTP rétegben hitelesített identitást is felhasználja. A HTTP permission policy-k (`quarkus.http.auth.permission.*`) a gRPC útvonalakra (`/package.Service/Method`) is vonatkoznak: egy védett metódus névtelen hívása `UNAUTHENTICATED`-del (HTTP 401) végződik, mielőtt a Coffee interceptorok lefutnának, és egy tág útvonal-policy (például `/*` authenticated) mostantól a gRPC-t is védi. A Quarkus security státusz-leképezés változatlan.
+|Interceptor sorrend, hibaleképezés, payload log, `noLog`, context és MDC |mint eddig |Ugyanaz a Coffee viselkedés.
+|Blokkoló végrehajtás, deadline, megszakítás |a bejövő deadline bekerül a service `io.grpc.Context`-jébe |A `@Blocking` service-ek, a kliens deadline-ok és a megszakítás működnek; a deadline eltéréseit a <<grpc-quarkus-deadline>> szakasz sorolja fel.
+|Tömörítés, reflection |`compression`, `enable-reflection-service` |Mindkettő érvényes marad.
+|Metrika, tracing |Coffee és Quarkus interceptorok |A Coffee interceptorok módfüggetlenek; a Quarkus Micrometer és OpenTelemetry gRPC instrumentációját egyesített módban a Coffee nem fedi le.
+|Hibarészletek mérete |kisebb `DebugInfo` stack |Mélyebb stack: `coffee.grpc.error.debug-info=true` mellett, nem production stage-ben a `grpc-status-details-bin` fejléc túllépheti egy grpc-java kliens alapértelmezett 8 KiB-os bejövő metadata-limitjét, amely ekkor részletek nélküli `INTERNAL`-t kap (`HeaderListSizeException`); ilyen fejlesztői környezetben a kliens limitjét növelni kell.
+|===
+
+[[grpc-quarkus-deadline]]
+==== Deadline és megszakítás az egyesített szerveren
+A Vert.x gRPC szerver maga nem állít be `io.grpc.Context` deadline-t; a Coffee extension állítja be. A bejövő `grpc-timeout` értékét az event loop olvassa ki a gRPC interceptor-láncban, a Quarkus context interceptorai után és a `@Blocking` worker-átadás előtt; ez az időpont plusz a timeout lesz a service `io.grpc.Context` deadline-ja.
+
+* A `Context.current().getDeadline()` a hátralévő időt mutatja az event loopon, a `@Blocking` workeren és a Mutiny metódusokban, unary és streaming hívásban. A handlerből indított gRPC kliens hívás (Coffee kliens is) örökli: a rövidebb saját deadline érvényesül, a hosszabb nem hosszabbítja meg. Bejövő deadline nélküli hívásnak nincs deadline-ja.
+* A context megszakad a deadline lejártakor (ok: `TimeoutException`, egy Vert.x event-loop szálon), a hívás végén és a kliens megszakításakor. `@Blocking` metódusnál a kliens megszakítása csak a futó handler visszatérése után éri el a contextet; addig csak a deadline lejárta szakítja meg.
+* Eltérések a WildFly szervertől: a szerver a deadline lejártakor nem zárja le a hívást (a kliens saját deadline-ja zárja le); a deadline kiolvasása előtt eltelt idő (HTTP routing, HTTP hitelesítés) nem vonódik le; az érvénytelen `grpc-timeout` értéket figyelmen kívül hagyja; a deadline nélküli hívás contextjét a kliens megszakítása nem szakítja meg.
+* `onCancel` csak `CANCEL` vagy `CONNECT_ERROR` kódú stream-reset esetén érkezik. Ha a kapcsolat ilyen reset nélkül szakad meg, vagy a kliens más kóddal küld resetet, sem `onComplete`, sem `onCancel` nem fut, és a deadline context és az időzítője a kliens deadline-jáig él. Deadline nélküli hívás nem foglal időzítőt.
+* A futó handlert semmi nem szakítja meg: a `Context.current().isCancelled()` értékét neki kell figyelnie. A direct executorral regisztrált megszakítás-listenerek az event loopon futnak, nem blokkolhatnak.
