@@ -16,3 +16,10 @@ Changes do not result in migration work, backwards compatible.
 
 .Migration
 Changes do not result in migration work, backwards compatible.
+
+== coffee-cdi
+
+* optimized logging
+
+.Migration
+Changes do not result in migration work, backwards compatible.

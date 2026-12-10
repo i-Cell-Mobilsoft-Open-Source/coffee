@@ -105,10 +105,6 @@
 			<artifactId>smallrye-config</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>org.eclipse.yasson</groupId>
-			<artifactId>yasson</artifactId>
-		</dependency>
-		<dependency>
 			<groupId>org.openjdk.jmh</groupId>
 			<artifactId>jmh-core</artifactId>
 		</dependency>
