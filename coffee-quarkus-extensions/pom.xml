@@ -14,7 +14,7 @@
     <name>Coff:ee Quarkus Extensions - Parent</name>
 
     <properties>
-        <quarkus.version>3.2.5.Final</quarkus.version>
+        <quarkus.version>3.40.2</quarkus.version>
     </properties>
 
     <modules>

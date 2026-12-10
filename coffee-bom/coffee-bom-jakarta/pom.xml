@@ -16,6 +16,7 @@
         <version.jakartaee>11.0.0</version.jakartaee>
         <version.jakarta.data-api>1.0.1</version.jakarta.data-api>
         <version.jakarta.enterprise.cdi-api>4.1.0</version.jakarta.enterprise.cdi-api>
+        <version.jakarta.inject-api>2.0.1</version.jakarta.inject-api>
     </properties>
 
     <dependencyManagement>
@@ -37,6 +38,11 @@
                 <groupId>jakarta.enterprise</groupId>
                 <artifactId>jakarta.enterprise.cdi-api</artifactId>
                 <version>${version.jakarta.enterprise.cdi-api}</version>
+            </dependency>
+            <dependency>
+                <groupId>jakarta.inject</groupId>
+                <artifactId>jakarta.inject-api</artifactId>
+                <version>${version.jakarta.inject-api}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

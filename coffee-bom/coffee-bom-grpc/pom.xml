@@ -13,10 +13,16 @@
     <name>Coff:ee BOM - GRPC</name>
 
     <properties>
-        <version.com.google.protobuf>4.28.3</version.com.google.protobuf>
+        <version.com.google.protobuf>4.35.0</version.com.google.protobuf>
         <version.com.google.api.grpc.proto-google-common-protos>2.78.0</version.com.google.api.grpc.proto-google-common-protos>
-        <!-- io grpc: sync with jetcd driver && coffee-dto-stub-gen/pom.xml -->
-        <version.io.grpc>1.70.0</version.io.grpc>
+        <!-- io grpc: check the jetcd driver; coffee-dto-stub-gen/pom.xml must not generate with a newer grpc version than the lowest supported runtime.
+             1.82.4 is the newest grpc-java line built on Netty 4.1 (1.83.0+ requires Netty 4.2) and it contains the NettyServerHandler
+             fix for CVE-2026-47244 (grpc-java #12930, #12941). -->
+        <version.io.grpc>1.82.4</version.io.grpc>
+        <!-- io netty: grpc-netty declares 4.1.133.Final, which is affected by CVE-2026-47244 (fixed in 4.1.135.Final);
+             4.1.141.Final reverts the accidental glibc 2.33 requirement of 4.1.140.Final (native epoll/kqueue).
+             Netty 4.1 is End-of-Life on 2027-07-01. -->
+        <version.io.netty>4.1.141.Final</version.io.netty>
         <!-- wildfly 38 grpc instrumentation support-->
         <version.io.opentelemetry.instrumentation>2.14.0-alpha</version.io.opentelemetry.instrumentation>
     </properties>
@@ -41,6 +47,14 @@
             </dependency>
 
             <!-- Other bom imports -->
+            <!-- netty-bom before grpc-bom: grpc-bom does not manage Netty; all io.netty modules must share one version -->
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${version.io.netty}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>io.grpc</groupId>
                 <artifactId>grpc-bom</artifactId>
