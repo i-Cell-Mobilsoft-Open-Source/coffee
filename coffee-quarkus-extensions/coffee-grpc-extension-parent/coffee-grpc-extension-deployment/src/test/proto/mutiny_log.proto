@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+option java_package = "hu.icellmobilsoft.coffee.quarkus.extension.grpc.mutinylog";
+option java_multiple_files = true;
+
+package coffee.test.mutinylog;
+
+message Note {
+  string text = 1;
+}
+
+service MutinyLog {
+  rpc Plain (Note) returns (Note);
+  rpc Secret (Note) returns (Note);
+  rpc Limited (Note) returns (Note);
+}

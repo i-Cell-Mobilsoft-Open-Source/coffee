@@ -377,7 +377,17 @@
                 <version>${project.version}</version>
             </dependency>
 
+            <dependency>
+                <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+                <artifactId>coffee-grpc-extension</artifactId>
+                <version>${project.version}</version>
+            </dependency>
 
+            <dependency>
+                <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+                <artifactId>coffee-grpc-extension-deployment</artifactId>
+                <version>${project.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 </project>
