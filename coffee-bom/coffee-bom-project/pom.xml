@@ -277,7 +277,7 @@
             </dependency>
             <dependency>
                 <groupId>hu.icellmobilsoft.coffee</groupId>
-                <artifactId>coffee-grpc-server-extension</artifactId>
+                <artifactId>coffee-grpc-wildfly-server</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
