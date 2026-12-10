@@ -80,8 +80,8 @@ public class ResponseEntityCollectorOutputStream extends OutputStream {
         Objects.checkFromIndexSize(off, len, b.length);
         if (logCollectLimit != 0) {
             // We collect the content of a stream for logging purposes until we reach the limit.
-            int writeCount = Math.min(len, logCollectLimit);
-            entityLog.write(b, off, writeCount);
+            int writeCount = Math.min(len - off, logCollectLimit);
+            entityLog.write(b, off, writeCount + off);
             logCollectLimit -= writeCount;
         }
         originalResponseStream.write(b, off, len);

@@ -129,8 +129,8 @@ public class RequestLoggerInputStream extends InputStream {
         if (read != -1 && logCollectLimit != 0) {
             // We collect the content of a stream for logging purposes as long as there is content and we have not reached the limit
 
-            int readCount = Math.min(logCollectLimit, len);
-            CharBuffer charBuffer = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(b, off, readCount));
+            int readCount = Math.min(logCollectLimit, read);
+            CharBuffer charBuffer = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(b, off, readCount + off));
             entityLog.append(charBuffer.remaining());
             logCollectLimit -= readCount;
         } else if (!isLogged) {
