@@ -2,14 +2,14 @@
  * #%L
  * Coffee
  * %%
- * Copyright (C) 2020 - 2023 i-Cell Mobilsoft Zrt.
+ * Copyright (C) 2020 - 2026 i-Cell Mobilsoft Zrt.
  * %%
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -20,46 +20,62 @@
 package hu.icellmobilsoft.coffee.grpc.base.exception;
 
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.Priority;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.spi.CreationalContext;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.Bean;
-import jakarta.enterprise.inject.spi.CDI;
+import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.inject.Inject;
 
-import org.apache.commons.lang3.reflect.TypeUtils;
-
-import com.google.common.collect.ImmutableList;
-import com.google.protobuf.Any;
 import com.google.rpc.Code;
 import com.google.rpc.ErrorInfo;
 import com.google.rpc.Status;
 
+import hu.icellmobilsoft.coffee.grpc.api.metadata.IGrpcHeader;
+import hu.icellmobilsoft.coffee.grpc.base.context.GrpcContextKeys;
+import hu.icellmobilsoft.coffee.rest.projectstage.ProjectStage;
+import hu.icellmobilsoft.coffee.se.api.exception.BaseException;
+import hu.icellmobilsoft.coffee.se.api.exception.wrapper.IBaseExceptionWrapper;
 import hu.icellmobilsoft.coffee.se.logging.Logger;
+import io.grpc.Context;
 import io.grpc.Metadata;
+import io.grpc.StatusException;
+import io.grpc.StatusRuntimeException;
 
 /**
- * The ExceptionHandler class serves to handle exceptions in gRPC services using ExceptionMappers, similar to how they are used in JAX-RS
- *
+ * Maps exceptions of gRPC services to a {@link StatusResponse} with {@link ExceptionMapper} CDI beans, similar to JAX-RS exception mappers.
  * <p>
- * This class has the capability to handle exceptions using ExceptionMapper instances. It uses CDI to get all available instances of ExceptionMapper,
- * and then filters them by the type of exception they are capable of handling. The selected ExceptionMapper instances are then used to handle the
- * exception and return a corresponding {@link com.google.rpc.Status}.
- * </p>
- *
- * <p>
- * ExceptionMappers with higher priority value (specified via {@link Priority}) are selected first. If no matching ExceptionMapper is found, an
- * {@link com.google.rpc.Code#INTERNAL} error {@link com.google.rpc.Status} is returned.
- * </p>
+ * Order of handling:
+ * <ol>
+ * <li>Unwrapping (bounded): {@link GrpcRuntimeExceptionWrapper} (the generated service delegator wraps every exception in it), then
+ * {@link IBaseExceptionWrapper} implementations (the wrapped {@link BaseException} is mapped).</li>
+ * <li>Pass-through: a {@link StatusRuntimeException} or {@link StatusException} is returned unchanged, with its trailers, without mapping.</li>
+ * <li>Mapping: mappers of the exact exception class are tried first, then those of its superclass, and so on (hierarchy level first). Within one
+ * level, mappers are ordered by ascending {@link Priority} value (lower value first, mappers without {@link Priority} last), then by bean class
+ * name. The first mapper that returns a non-null status wins; a mapper that returns {@code null} or throws is skipped. Consequence: an
+ * {@code ExceptionMapper<Exception>} with {@code @Priority(0)} does not precede an {@code ExceptionMapper<BaseException>}; to override a mapper,
+ * write one for the same exception type with a lower priority value.</li>
+ * <li>Fallback: if no mapper produced a status, or the handling itself failed, the result is {@link Code#INTERNAL}. In the
+ * {@code PRODUCTION} project stage (also when the stage is not configured) its description is {@link #GENERIC_INTERNAL_DESCRIPTION} and it
+ * contains neither the exception message nor its class name. Outside production it carries the exception message and an {@link ErrorInfo}
+ * with the reason and the exception class name.</li>
+ * </ol>
+ * The handler is an {@link ApplicationScoped} CDI bean; its resolution cache lives as long as the container.
  *
  * @author mark.petrenyi
  * @see ExceptionMapper
@@ -67,14 +83,38 @@ import io.grpc.Metadata;
  * @see com.google.rpc.Status
  * @since 2.1.0
  */
+@ApplicationScoped
 public class ExceptionHandler {
 
-    private static final Comparator<Bean<?>> PRIORITY_COMPARATOR = Comparator.comparing(Bean::getBeanClass,
-            Comparator.comparing(c -> c.getAnnotation(Priority.class), Comparator.nullsLast(Comparator.comparingInt(Priority::value))));
-    private Map<Class<? extends Throwable>, List<Bean<?>>> exceptionMapperBeans = new HashMap<>();
+    /**
+     * Status description of a technical {@link Code#INTERNAL} error in production: no message, no class name.
+     */
+    public static final String GENERIC_INTERNAL_DESCRIPTION = "Internal server error";
+
+    /**
+     * Maximum number of wrapper levels unwrapped before mapping.
+     */
+    static final int MAX_UNWRAP_DEPTH = 16;
 
     private static final Logger LOG = Logger.getLogger(ExceptionHandler.class);
-    private static final ExceptionHandler exceptionHandler = new ExceptionHandler();
+
+    private static final Comparator<MapperBean> LEVEL_ORDER = Comparator
+            .comparing((MapperBean m) -> m.priority, Comparator.nullsLast(Comparator.<Integer> naturalOrder()))
+            .thenComparing(m -> m.bean.getBeanClass().getName());
+
+    @Inject
+    private BeanManager beanManager;
+
+    @Inject
+    @Any
+    private Instance<ExceptionMapper<?>> exceptionMappers;
+
+    @Inject
+    private Instance<ProjectStage> projectStage;
+
+    private final Map<Class<?>, List<MapperBean>> resolvedMappers = new ConcurrentHashMap<>();
+
+    private volatile List<MapperBean> allMappers;
 
     /**
      * Default constructor, constructs a new object.
@@ -84,112 +124,229 @@ public class ExceptionHandler {
     }
 
     /**
-     * Get exception handler instance
-     * 
-     * @return {@link ExceptionHandler}
-     */
-    public static ExceptionHandler getInstance() {
-        return exceptionHandler;
-    }
-
-    /**
-     * Handles the given exception by finding the matching ExceptionMapper instance and using it to get the corresponding {@link StatusResponse}.
-     * 
+     * Handles the given exception: unwraps known wrappers, passes status exceptions through, otherwise maps it with the matching
+     * {@link ExceptionMapper} beans.
+     *
      * @param <E>
      *            Generic type of the exception
      * @param requestHeaders
-     *            Grpc request metadata
+     *            gRPC request metadata (the language source of the mappers), may be {@code null}
      * @param t
      *            the exception to be handled
-     * @return the corresponding {@link StatusResponse}
+     * @return the corresponding {@link StatusResponse}, never {@code null}
      */
     public <E extends Throwable> StatusResponse handle(Metadata requestHeaders, E t) {
-        if (t instanceof GrpcRuntimeExceptionWrapper && ((GrpcRuntimeExceptionWrapper) t).getWrapped() != null) {
-            return handleStatus(requestHeaders, ((GrpcRuntimeExceptionWrapper) t).getWrapped());
-        }
-        return handleStatus(requestHeaders, t);
+        return handle(null, requestHeaders, t);
     }
 
-    private <E extends Throwable> StatusResponse handleStatus(Metadata requestHeaders, E t) {
+    /**
+     * Handles the given exception with the call context captured at call start.
+     * <p>
+     * Language source: the {@link GrpcContextKeys#LANGUAGE} of the captured {@link GrpcContextKeys#CALL_CONTEXT} if present, otherwise the captured
+     * request metadata. The ambient MDC of the current thread is never used.
+     *
+     * @param capturedContext
+     *            the {@link Context} captured at call start, may be {@code null}
+     * @param requestHeaders
+     *            the captured request metadata, may be {@code null}
+     * @param t
+     *            the exception to be handled
+     * @return the corresponding {@link StatusResponse}, never {@code null}
+     * @since 4.0.0
+     */
+    public StatusResponse handle(Context capturedContext, Metadata requestHeaders, Throwable t) {
+        Throwable target = t;
         try {
-            List<Bean<?>> mapperBeans = getExceptionMapperBeans(t.getClass());
-            for (Bean<?> exceptionMapperBean : mapperBeans) {
-                Status status = handleByBean(requestHeaders, t, exceptionMapperBean);
-                // If it's not null, we return it; if null, we prioritize the next based on priority, potentially writing to the superclass of the exception
+            target = unwrap(t);
+            if (target instanceof StatusRuntimeException sre) {
+                return StatusResponse.of(sre.getStatus(), sre.getTrailers());
+            }
+            if (target instanceof StatusException se) {
+                return StatusResponse.of(se.getStatus(), se.getTrailers());
+            }
+            if (target == null) {
+                return buildInternalErrorStatus(null, "Exception to handle is null");
+            }
+            Metadata headers = effectiveHeaders(capturedContext, requestHeaders);
+            for (MapperBean mapperBean : getExceptionMapperBeans(target.getClass())) {
+                Status status = handleByBean(headers, target, mapperBean);
+                // not null: answer; null: next mapper by priority, then mappers of the superclass
                 if (status != null) {
-                    return StatusResponse.of(status, t);
+                    return StatusResponse.of(status, target);
                 }
             }
+        } catch (VirtualMachineError e) {
+            throw e;
         } catch (Throwable e) {
-            LOG.error("Error occurred in ExceptionHandler - " + e.getMessage(), e);
-            return buildInternalErrorStatus(t, e.getMessage());
+            LOG.error("Error occurred in ExceptionHandler", e);
+            return buildInternalErrorStatus(target, "Error occurred in ExceptionHandler");
         }
-        String reason = MessageFormat.format("Could not find " + ExceptionMapper.class.getName() + " CDI implementation for [{0}]", t.getClass());
-        return buildInternalErrorStatus(t, reason);
+        String reason = MessageFormat.format("Could not find {0} CDI implementation for [{1}]", ExceptionMapper.class.getName(), target.getClass());
+        LOG.error(reason, target);
+        return buildInternalErrorStatus(target, reason);
+    }
+
+    /**
+     * Unwraps {@link GrpcRuntimeExceptionWrapper} and {@link IBaseExceptionWrapper} levels, at most {@link #MAX_UNWRAP_DEPTH} levels and never into
+     * an already visited exception (cycle safe).
+     *
+     * @param t
+     *            exception
+     * @return innermost known wrapped exception, or {@code t}
+     */
+    static Throwable unwrap(Throwable t) {
+        Throwable current = t;
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int depth = 0; depth < MAX_UNWRAP_DEPTH && current != null && visited.add(current); depth++) {
+            Throwable next = null;
+            if (current instanceof GrpcRuntimeExceptionWrapper wrapper) {
+                next = wrapper.getWrapped();
+            } else if (current instanceof IBaseExceptionWrapper<?> baseWrapper) {
+                try {
+                    next = baseWrapper.getWrappedBaseException();
+                } catch (RuntimeException e) {
+                    LOG.warn("IBaseExceptionWrapper.getWrappedBaseException() failed, the wrapper itself is mapped", e);
+                    return current;
+                }
+            }
+            if (next == null || visited.contains(next)) {
+                return current;
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private Metadata effectiveHeaders(Context capturedContext, Metadata requestHeaders) {
+        Context callContext = capturedContext == null ? null : GrpcContextKeys.CALL_CONTEXT.get(capturedContext);
+        String language = callContext == null ? null : GrpcContextKeys.LANGUAGE.get(callContext);
+        if (language == null || language.isBlank()) {
+            return requestHeaders == null ? new Metadata() : requestHeaders;
+        }
+        Metadata headers = new Metadata();
+        if (requestHeaders != null) {
+            headers.merge(requestHeaders);
+        }
+        headers.discardAll(IGrpcHeader.HEADER_LANGUAGE);
+        headers.put(IGrpcHeader.HEADER_LANGUAGE, language);
+        return headers;
     }
 
     @SuppressWarnings({ "rawtypes", "unchecked" })
-    private <E extends Throwable> Status handleByBean(Metadata requestHeaders, E t, Bean<?> exceptionMapperBean) {
-        Instance<ExceptionMapper> instance = (Instance<ExceptionMapper>) CDI.current().select(exceptionMapperBean.getBeanClass());
-        if (instance.isResolvable()) {
-            ExceptionMapper exceptionMapper = null;
-            try {
-                exceptionMapper = instance.get();
-                Status status = exceptionMapper.toStatus(requestHeaders, t);
-                if (status != null) {
-                    return status;
-                }
-            } catch (Throwable e) {
-                LOG.error(MessageFormat.format("Unknown error occurred while calling exceptionMapper of class: [{0}]",
-                        exceptionMapperBean.getBeanClass()), e);
-            } finally {
-                if (exceptionMapper != null && Dependent.class == exceptionMapperBean.getScope()) {
-                    instance.destroy(exceptionMapper);
-                }
+    private Status handleByBean(Metadata requestHeaders, Throwable t, MapperBean mapperBean) {
+        Bean<?> bean = mapperBean.bean;
+        CreationalContext<?> creationalContext = beanManager.createCreationalContext(bean);
+        try {
+            ExceptionMapper exceptionMapper = (ExceptionMapper) beanManager.getReference(bean, mapperBean.type, creationalContext);
+            return exceptionMapper.toStatus(requestHeaders, t);
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable e) {
+            LOG.error(MessageFormat.format("Unknown error occurred while calling exceptionMapper of class: [{0}]", bean.getBeanClass()), e);
+            return null;
+        } finally {
+            if (Dependent.class == bean.getScope()) {
+                creationalContext.release();
             }
         }
-        return null;
     }
 
-    private List<Bean<?>> getExceptionMapperBeans(Class<? extends Throwable> parameterClass) {
-        if (!exceptionMapperBeans.containsKey(parameterClass)) {
-            putResolvedMappersForParameter(parameterClass);
-        }
-        return exceptionMapperBeans.getOrDefault(parameterClass, Collections.emptyList());
+    private List<MapperBean> getExceptionMapperBeans(Class<?> exceptionClass) {
+        return resolvedMappers.computeIfAbsent(exceptionClass, this::resolveByHierarchy);
     }
 
-    private synchronized void putResolvedMappersForParameter(Class<? extends Throwable> parameterClass) {
-        if (!exceptionMapperBeans.containsKey(parameterClass)) {
-            exceptionMapperBeans.put(parameterClass, resolveParameterizedBeans(ExceptionMapper.class, parameterClass));
+    private List<MapperBean> resolveByHierarchy(Class<?> exceptionClass) {
+        List<MapperBean> all = allMappers();
+        List<MapperBean> result = new ArrayList<>();
+        for (Class<?> level = exceptionClass; level != null && level != Object.class; level = level.getSuperclass()) {
+            List<MapperBean> levelMappers = new ArrayList<>();
+            for (MapperBean m : all) {
+                if (m.exceptionType == level) {
+                    levelMappers.add(m);
+                }
+            }
+            levelMappers.sort(LEVEL_ORDER);
+            result.addAll(levelMappers);
         }
+        return List.copyOf(result);
     }
 
-    private ImmutableList<Bean<?>> resolveParameterizedBeans(Class<?> beanClass, Class<?> parameterClass) {
-        if (Object.class == parameterClass) {
-            return ImmutableList.of();
+    private List<MapperBean> allMappers() {
+        List<MapperBean> mappers = allMappers;
+        if (mappers == null) {
+            List<MapperBean> found = new ArrayList<>();
+            for (Instance.Handle<ExceptionMapper<?>> handle : exceptionMappers.handles()) {
+                MapperBean m = MapperBean.of(handle.getBean());
+                if (m != null) {
+                    found.add(m);
+                } else {
+                    LOG.warn("ExceptionMapper bean [{0}] has no resolvable exception type parameter, ignored", handle.getBean().getBeanClass());
+                }
+            }
+            mappers = List.copyOf(found);
+            allMappers = mappers;
         }
-        List<Bean<?>> beansFound = new ArrayList<>();
-        ParameterizedType parameterizedType = TypeUtils.parameterize(beanClass, parameterClass);
-        Set<Bean<?>> beans = CDI.current().getBeanManager().getBeans(parameterizedType);
-        if (beans != null && !beans.isEmpty()) {
-            beansFound.addAll(beans.stream().sorted(PRIORITY_COMPARATOR.thenComparing(Bean::getName)).collect(Collectors.toList()));
+        return mappers;
+    }
+
+    private boolean isProductionStage() {
+        try {
+            if (projectStage == null || !projectStage.isResolvable()) {
+                return true;
+            }
+            ProjectStage stage = projectStage.get();
+            return stage == null || stage.isProductionStage();
+        } catch (VirtualMachineError e) {
+            throw e;
+        } catch (Throwable e) {
+            // fail closed
+            return true;
         }
-        // We gather the mappers written for the parent of the exception as well.
-        beansFound.addAll(resolveParameterizedBeans(beanClass, parameterClass.getSuperclass()));
-        return ImmutableList.copyOf(beansFound);
     }
 
     private StatusResponse buildInternalErrorStatus(Throwable throwableNotHandled, String reason) {
-        // If an exception mapper fails, then it results in an internal server error.
         Status.Builder statusBuilder = Status.newBuilder();
-
-        // If there is no ExceptionMapper:
-        // 1. INTERNAL status code
         statusBuilder.setCode(Code.INTERNAL.getNumber());
-        // 2. we respond with the original error
-        statusBuilder.setMessage(throwableNotHandled.getMessage());
-        // 3. We put the details into ErrorInfo.
-        statusBuilder.addDetails(Any.pack(ErrorInfo.newBuilder().setReason(reason).setDomain(throwableNotHandled.getClass().getName()).build()));
+        if (isProductionStage()) {
+            // technical INTERNAL in production: generic description, no message, no class name, no debug info
+            statusBuilder.setMessage(GENERIC_INTERNAL_DESCRIPTION);
+        } else {
+            String message = throwableNotHandled == null ? null : throwableNotHandled.getMessage();
+            statusBuilder.setMessage(Objects.requireNonNullElse(message, GENERIC_INTERNAL_DESCRIPTION));
+            ErrorInfo.Builder errorInfo = ErrorInfo.newBuilder().setReason(Objects.requireNonNullElse(reason, ""));
+            if (throwableNotHandled != null) {
+                errorInfo.setDomain(throwableNotHandled.getClass().getName());
+            }
+            statusBuilder.addDetails(com.google.protobuf.Any.pack(errorInfo.build()));
+        }
         return StatusResponse.of(statusBuilder.build(), throwableNotHandled);
+    }
+
+    /**
+     * Mapper bean metadata: bean, its {@code ExceptionMapper<X>} bean type, X, and its {@link Priority} value.
+     */
+    private static final class MapperBean {
+        private final Bean<?> bean;
+        private final Type type;
+        private final Class<?> exceptionType;
+        private final Integer priority;
+
+        private MapperBean(Bean<?> bean, Type type, Class<?> exceptionType, Integer priority) {
+            this.bean = bean;
+            this.type = type;
+            this.exceptionType = exceptionType;
+            this.priority = priority;
+        }
+
+        static MapperBean of(Bean<?> bean) {
+            for (Type type : bean.getTypes()) {
+                if (type instanceof ParameterizedType pt && pt.getRawType() == ExceptionMapper.class && pt.getActualTypeArguments().length == 1
+                        && pt.getActualTypeArguments()[0] instanceof Class<?> exceptionType) {
+                    Priority priority = bean.getBeanClass().getAnnotation(Priority.class);
+                    return new MapperBean(bean, type, exceptionType, priority == null ? null : priority.value());
+                }
+            }
+            return null;
+        }
     }
 }

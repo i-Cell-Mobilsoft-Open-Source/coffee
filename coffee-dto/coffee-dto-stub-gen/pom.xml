@@ -14,7 +14,7 @@
 	<properties>
 		<version.os-maven-plugin.version>1.7.1</version.os-maven-plugin.version>
 		<version.protoc.maven.plugin>3.11.4</version.protoc.maven.plugin>
-		<!-- should be sync with the io.grpc version in coffee-bom-grpc -->
+		<!-- must not be newer than the lowest supported grpc runtime: version.io.grpc in coffee-bom-grpc (WildFly) and the Quarkus platform grpc version -->
 		<version.protoc.java.stub.gen>1.70.0</version.protoc.java.stub.gen>
 		<version.protoc>3.25.5</version.protoc>
 	</properties>
@@ -46,6 +46,15 @@
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>
 			<artifactId>junit-jupiter</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.grpc</groupId>
+			<artifactId>grpc-protobuf</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.grpc</groupId>
+			<artifactId>grpc-inprocess</artifactId>
+			<scope>test</scope>
 		</dependency>
 	</dependencies>
 
