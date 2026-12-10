@@ -28,7 +28,7 @@
         <module>coffee-grpc-base</module>
         <module>coffee-grpc-core</module>
         <module>coffee-grpc-protoc</module>
-        <module>coffee-grpc-server-extension</module>
+        <module>coffee-grpc-wildfly-server</module>
         <module>coffee-grpc-client-extension</module>
         <module>coffee-grpc-metrics-api</module>
         <module>coffee-grpc-metrics-micrometer</module>
