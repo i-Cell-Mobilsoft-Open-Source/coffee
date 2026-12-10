@@ -21,10 +21,6 @@ package hu.icellmobilsoft.coffee.rest.projectstage;
 
 import java.util.List;
 
-import org.apache.commons.lang3.StringUtils;
-
-import com.google.common.collect.ImmutableList;
-
 /**
  * ProjectStage enum
  *
@@ -51,7 +47,7 @@ public enum ProjectStageEnum {
     /**
      * Alternative names of projectStage enum
      */
-    private final ImmutableList<String> alternativeNames;
+    private final List<String> alternativeNames;
 
     /**
      * Constructor
@@ -60,7 +56,7 @@ public enum ProjectStageEnum {
      *            alternative name os projectStage enum
      */
     ProjectStageEnum(String... alternativeNames) {
-        this.alternativeNames = ImmutableList.copyOf(alternativeNames);
+        this.alternativeNames = List.of(alternativeNames);
     }
 
     /**
@@ -83,7 +79,7 @@ public enum ProjectStageEnum {
     public static ProjectStageEnum createProjectStageEnumFromAlternativeName(String name) {
         for (ProjectStageEnum projectStageEnum : ProjectStageEnum.values()) {
             for (String projectStageName : projectStageEnum.getAlternativeNames()) {
-                if (StringUtils.equalsIgnoreCase(name, projectStageName)) {
+                if (projectStageName.equalsIgnoreCase(name)) {
                     return projectStageEnum;
                 }
             }
