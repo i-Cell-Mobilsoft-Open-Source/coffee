@@ -26,7 +26,6 @@ import java.util.logging.Logger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 
-import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.Config;
 import org.eclipse.microprofile.config.ConfigProvider;
 
@@ -108,7 +107,7 @@ public class ProjectStageProducer {
         while (projectStage == null && iterator.hasNext()) {
             String projectStageConfig = iterator.next();
             String stageName = config.getOptionalValue(projectStageConfig, String.class).orElse(null);
-            if (StringUtils.isNotBlank(stageName)) {
+            if (stageName != null && !stageName.isBlank()) {
                 projectStage = new ProjectStage(stageName);
             }
         }

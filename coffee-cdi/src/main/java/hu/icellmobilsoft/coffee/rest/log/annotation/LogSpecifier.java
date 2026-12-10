@@ -37,7 +37,7 @@ import hu.icellmobilsoft.coffee.rest.log.annotation.enumeration.LogSpecifierTarg
 /**
  * We can specify the basic logging more precisely, indicating how and what we want to log.
  * It should be repeatable, meaning it can be defined multiple times (either directly or wrapped in {@link LogSpecifiers}), but each target ({@link LogSpecifierTarget#REQUEST},
- * {@link LogSpecifierTarget#RESPONSE}) can only appear once. This is ensured at compile time by the {@link hu.icellmobilsoft.coffee.rest.log.annotation.processing.LogSpecifiersAnnotationProcessor}. <br>
+ * {@link LogSpecifierTarget#RESPONSE}) can only appear once. This is ensured at compile time by the {@code hu.icellmobilsoft.coffee.rest.log.annotation.processing.LogSpecifiersAnnotationProcessor} (coffee-rest). <br>
  * Example:
  *
  * <pre>
