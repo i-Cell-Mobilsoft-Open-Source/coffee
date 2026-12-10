@@ -20,8 +20,10 @@
 package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.client;
 
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.spi.Prioritized;
 
-import hu.icellmobilsoft.coffee.grpc.metrics.api.ClientMetricsInterceptorQualifier;
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcGlobalInterceptor;
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcInterceptorOrder;
 import hu.icellmobilsoft.coffee.grpc.metrics.api.IMetricsInterceptor;
 import hu.icellmobilsoft.coffee.grpc.metrics.api.constants.IGrpcMetricConstant;
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle.MetricsBundle;
@@ -40,15 +42,20 @@ import io.grpc.MethodDescriptor;
  * @since 2.5.0
  *
  */
-@ClientMetricsInterceptorQualifier
+@GrpcGlobalInterceptor
 @Dependent
-public class ClientMetricsInterceptor extends AbstractMetricsInterceptor implements ClientInterceptor, IMetricsInterceptor {
+public class ClientMetricsInterceptor extends AbstractMetricsInterceptor implements ClientInterceptor, IMetricsInterceptor, Prioritized {
 
     /**
      * Default constructor, constructs a new object.
      */
     public ClientMetricsInterceptor() {
         super();
+    }
+
+    @Override
+    public int getPriority() {
+        return GrpcInterceptorOrder.WILDFLY_METRICS;
     }
 
     @Override

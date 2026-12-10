@@ -20,9 +20,11 @@
 package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.server;
 
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.spi.Prioritized;
 
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcGlobalInterceptor;
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcInterceptorOrder;
 import hu.icellmobilsoft.coffee.grpc.metrics.api.IMetricsInterceptor;
-import hu.icellmobilsoft.coffee.grpc.metrics.api.ServerMetricsInterceptorQualifier;
 import hu.icellmobilsoft.coffee.grpc.metrics.api.constants.IGrpcMetricConstant;
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle.MetricsBundle;
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.common.AbstractMetricsInterceptor;
@@ -32,16 +34,17 @@ import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 
 /**
- * gRPC server interceptor that will collect metrics using micrometer api
+ * gRPC server interceptor that will collect metrics using micrometer api. Registered on WildFly as a {@code @GrpcGlobalInterceptor} with the fixed
+ * priority {@link GrpcInterceptorOrder#WILDFLY_METRICS} (inside tracing, outside the Coffee context interceptor).
  * 
  * @author czenczl
  * @author Imre Scheffer
  * @since 2.5.0
  *
  */
-@ServerMetricsInterceptorQualifier
+@GrpcGlobalInterceptor
 @Dependent
-public class ServerMetricsInterceptor extends AbstractMetricsInterceptor implements ServerInterceptor, IMetricsInterceptor {
+public class ServerMetricsInterceptor extends AbstractMetricsInterceptor implements ServerInterceptor, IMetricsInterceptor, Prioritized {
 
     /**
      * Default constructor, constructs a new object.
@@ -76,4 +79,8 @@ public class ServerMetricsInterceptor extends AbstractMetricsInterceptor impleme
         return IGrpcMetricConstant.Server.METADATA_NAME_TIMER;
     }
 
+    @Override
+    public int getPriority() {
+        return GrpcInterceptorOrder.WILDFLY_METRICS;
+    }
 }

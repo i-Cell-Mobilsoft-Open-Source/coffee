@@ -35,11 +35,8 @@ A `@Traced` annotáción keresztül megadott SpanAttribute értékekkel indít �
 === coffee-module-etcd trace
 A `ConfigEtcdHandler` lett annotálva, az ebben lévő metódushívások adnak trace adatot.
 
-=== coffee-grpc-traces-mpopentracing
-Az `OpenTraceInterceptor` kezeli a gRPC-n keresztül jövő trace adatokat, összeköti a többi művelettel amik a trace részei. (redis, consumerek, rest).
-
 === coffee-grpc-traces-mptelemetry
-A `GrpcServerTelemetryProducer` aktiválja a megfelelő Server és Client oldali instrumentáló interceptorokat.
+A `GrpcServerTelemetryProducer` a szerver oldali, a `GrpcClientTelemetryInterceptor` (`@GrpcGlobalInterceptor`) a kliens oldali instrumentáló interceptort adja. A `coffee-grpc-traces-mpopentracing` modul 4.0.0-ban megszűnt.
 
 === coffee-deltaspike-data trace
 Az `OpenTraceHandler`/`TelemetryHandler` kezeli a repository rétegben lévő adatbázis műveletek trace flowba csatornázását.

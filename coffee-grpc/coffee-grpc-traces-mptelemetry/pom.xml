@@ -18,10 +18,6 @@
         </dependency>
         <dependency>
             <groupId>hu.icellmobilsoft.coffee</groupId>
-            <artifactId>coffee-grpc-traces-api</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>hu.icellmobilsoft.coffee</groupId>
             <artifactId>coffee-module-mp-telemetry</artifactId>
         </dependency>
         <dependency>
