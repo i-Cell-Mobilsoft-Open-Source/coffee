@@ -19,4 +19,71 @@
         <module>coffee-grpc-extension-deployment</module>
     </modules>
 
+    <profiles>
+        <profile>
+            <!-- Coverage build (mvn clean install -Dquarkus-coverage): same guard as in coffee-grpc/pom.xml (this module tree does not inherit
+                 it). A module with tests fails when its JaCoCo unit-test data file or the Quarkus JaCoCo data file of the
+                 @QuarkusUnitTest applications (written by the quarkus-coverage profile of the deployment module) is missing or empty.
+                 A module without src/test is not checked; -DskipTests and -Dmaven.test.skip=true skip the check. -->
+            <id>jacoco-exec-guard</id>
+            <activation>
+                <property>
+                    <name>quarkus-coverage</name>
+                </property>
+                <file>
+                    <exists>${basedir}/src/test</exists>
+                </file>
+            </activation>
+            <properties>
+                <jacoco.exec.guard.skip>${skipTests}</jacoco.exec.guard.skip>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-enforcer-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>require-jacoco-ut-exec</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>enforce</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${jacoco.exec.guard.skip}</skip>
+                                    <rules>
+                                        <requireFilesSize>
+                                            <files>
+                                                <file>${jacoco.ut.execution.data.file}</file>
+                                                <file>${project.build.directory}/jacoco-reports/jacoco-quarkus.exec</file>
+                                            </files>
+                                            <minsize>1</minsize>
+                                            <!-- the rule's default maximum is 10000 bytes -->
+                                            <maxsize>9223372036854775807</maxsize>
+                                            <message>A JaCoCo data file is missing or empty: the test JVM probably ended before JaCoCo wrote it. Do
+                                                not use this build for coverage; rerun the module.</message>
+                                        </requireFilesSize>
+                                    </rules>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <!-- -Dmaven.test.skip=true: no tests, no JaCoCo data file to check (declared after jacoco-exec-guard, so this value wins) -->
+            <id>jacoco-exec-guard-test-skip</id>
+            <activation>
+                <property>
+                    <name>maven.test.skip</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <properties>
+                <jacoco.exec.guard.skip>true</jacoco.exec.guard.skip>
+            </properties>
+        </profile>
+    </profiles>
+
 </project>
