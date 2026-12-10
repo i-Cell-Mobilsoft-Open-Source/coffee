@@ -22,6 +22,7 @@ package hu.icellmobilsoft.coffee.tool.utils.stream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.util.Objects;
 
 /**
  * Custom {@link OutputStream} for collecting response entity
@@ -75,25 +76,8 @@ public class ResponseEntityCollectorOutputStream extends OutputStream {
      * until the given limit has been reached.
      */
     @Override
-    public void write(byte[] b) throws IOException {
-        if (logCollectLimit != 0) {
-            // We collect the content of a stream for logging purposes until we reach the limit.
-            int writeCount = Math.min(b.length, logCollectLimit);
-            entityLog.write(b, 0, writeCount);
-            logCollectLimit -= writeCount;
-        }
-        originalResponseStream.write(b);
-    }
-
-    /**
-     * {@inheritDoc}
-     *
-     * <br>
-     * Extra functionality: It appends the response entity data written to the original {@link OutputStream} to an internal {@link StringBuilder}
-     * until the given limit has been reached.
-     */
-    @Override
     public void write(byte[] b, int off, int len) throws IOException {
+        Objects.checkFromIndexSize(off, len, b.length);
         if (logCollectLimit != 0) {
             // We collect the content of a stream for logging purposes until we reach the limit.
             int writeCount = Math.min(len, logCollectLimit);
