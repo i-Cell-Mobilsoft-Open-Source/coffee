@@ -130,6 +130,8 @@ this can be specified multiple times in one place, and its scope can be limited 
 field, of which more than one can be specified in the annotation (activated by default for all targets);
 this gives the possibility to customize REST request-response, microprofile-client request-response separately.
 
+NOTE: The `LogSpecifier`, `LogSpecifiers` and `LogSpecifierTarget` classes ship in the `coffee-cdi` artifact (since 4.0.0; the packages are unchanged, `hu.icellmobilsoft.coffee.rest.*`), which `coffee-rest` depends on. The `LogSpecifiersAnnotationProcessor` compile-time check remains in `coffee-rest`.
+
 IMPORTANT: Only one LogSpecifier per endpoint `LogSpecifierTarget` can be used.
 
 Specifiable `targets` are enum values of `hu.icellmobilsoft.coffee.rest.log.annotation.enumeration.LogSpecifierTarget`:
@@ -447,7 +449,7 @@ This is very useful, for example, when generating a file with an error.
 
 == ProjectStage
 
-The module contains a Deltaspike inspired ProjectStage object which can be injected.
+The `coffee-cdi` module (since 4.0.0; previously `coffee-rest`, the packages are unchanged, `hu.icellmobilsoft.coffee.rest.projectstage`) contains a Deltaspike inspired ProjectStage object which can be injected, together with `ProjectStageProducer`.
 Its role is to be able to specify at runtime, via configuration, whether the project is running in production, development or test mode.
 
 It can be used by specifying 2 configurations:

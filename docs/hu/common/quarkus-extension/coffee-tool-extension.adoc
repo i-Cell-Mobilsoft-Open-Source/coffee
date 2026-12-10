@@ -6,7 +6,7 @@ A modul céja a `coffee-tool` modul kiterjesztése Quarkus natív futtatás tám
 A Quarkus natív fordító (GraalVM) fordítási időben eltávolítja azokat az osztályokat, amelyekre nincs közvetlen hivatkozás.
 Az extension a `coffee-tool` modulban található reflection-nel hivatkozott osztályokat explicit regisztrálja, hogy ne kerüljenek törlésre a fordító által.
 
-NOTE: jelenleg a Quarkus 3.2.x verziója van használva az extension-ökben.
+NOTE: jelenleg a Quarkus 3.40.2 verziója van használva az extension-ökben.
 
 A modul használatához a `coffee-tool` helyett az extension függőséget kell hozzáadni, ez már tartalmazza magát a `coffee-tool` modult is.
 

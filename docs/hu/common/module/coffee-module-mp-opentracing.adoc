@@ -22,7 +22,7 @@ Az extension-ben található bindingok szolgálnak arra hogy a modulok különb�
 === OpenTraceInterceptor/TelemetryInterceptor
 Az interceptor azokat a metódusokat kezeli amik `hu.icellmobilsoft.coffee.cdi.trace.annotation.Traced`.
 Ezt használja fel az `OpenTraceInterceptor`/`TelemetryInterceptor`. Ezzel a megoldással később könnyen lehet cserélni/módosítani a trace interceptor működését.
-Automatikusan kezeli a rest, redis, redis-stream, etcd, repository, gRPC trace flow kezelését.
+Automatikusan kezeli a rest, redis, redis-stream, etcd, repository trace flow kezelését. A gRPC trace-elést a `coffee-grpc-traces-mptelemetry` modul adja.
 
 === coffee-module-redis trace
 Az `OpenTraceInterceptor`/`TelemetryInterceptor` a `@Traced` annotációban kitöltött span értékekkel dolgozik. Ha az annotációban található `@Traced.component` értéke 'Jedis'

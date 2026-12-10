@@ -131,6 +131,8 @@ ez egy helyen többször is megadható, valamint a scope-ja korlátozható a `ta
 amiből több is megadható az annotációban (alapértelmezetten minden target-ra aktiválódik);
 így megvan a lehetőség, hogy a REST request-response, microprofile-client request-response-okat külön-külön testreszabjuk.
 
+NOTE: A `LogSpecifier`, `LogSpecifiers` és `LogSpecifierTarget` osztályok a `coffee-cdi` artifactban találhatók (4.0.0 óta; a package-ek változatlanok, `hu.icellmobilsoft.coffee.rest.*`), amelytől a `coffee-rest` függ. A `LogSpecifiersAnnotationProcessor` fordítási idejű ellenőrzése a `coffee-rest`-ben marad.
+
 IMPORTANT: Egy végponton `LogSpecifierTarget`-enként csak egy LogSpecifier szerepelhet.
 
 .Megadható `target`-ek, a `hu.icellmobilsoft.coffee.rest.log.annotation.enumeration.LogSpecifierTarget` enum értékei:
@@ -449,7 +451,7 @@ Ez nagyon hasznos például a hibával elszált file generálásnál.
 
 == ProjectStage
 
-A modul tartalmaz egy Deltaspike által inspirált ProjectStage objektumot, melyet injectelni lehet.
+A `coffee-cdi` modul (4.0.0 óta; korábban `coffee-rest`, a package-ek változatlanok, `hu.icellmobilsoft.coffee.rest.projectstage`) tartalmaz egy Deltaspike által inspirált ProjectStage objektumot, melyet injectelni lehet, a `ProjectStageProducer`-rel együtt.
 Ennek szerepe, hogy meghatározható legyen felfutáskor configuráción keresztül megadva, hogy a projekt production állapotban fut, vagy development, esetleg teszt állapotban.
 
 Használatához 2 konfiguráció megadásával van lehetőség:
