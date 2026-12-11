@@ -66,6 +66,8 @@ import hu.icellmobilsoft.coffee.se.function.BaseExceptionSupplier;
 @Dependent
 public class BaseService<T> {
 
+    private static final int DEFAULT_BUFFER_SIZE_PER_PARAM = 16;
+
     @SuppressWarnings("cdi-ambiguous-dependency")
     @Inject
     private EntityManager em;
@@ -1920,7 +1922,8 @@ public class BaseService<T> {
         if (paramNames == null) {
             return " " + originalClassName + "." + methodName + "(";
         }
-        StringBuilder methodInfo = new StringBuilder(originalClassName.length() + methodName.length() + paramNames.length * 16).append(" ")
+        StringBuilder methodInfo = new StringBuilder(
+                originalClassName.length() + methodName.length() + paramNames.length * DEFAULT_BUFFER_SIZE_PER_PARAM).append(" ")
                 .append(originalClassName)
                 .append(".")
                 .append(methodName)

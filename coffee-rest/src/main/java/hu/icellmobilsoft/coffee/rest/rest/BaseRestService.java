@@ -42,6 +42,8 @@ import hu.icellmobilsoft.coffee.se.function.BaseExceptionSupplier;
  */
 public abstract class BaseRestService {
 
+    private static final int DEFAULT_BUFFER_SIZE_PER_PARAM = 16;
+
     @Inject
     @ThisLogger
     private AppLogger log;
@@ -336,7 +338,8 @@ public abstract class BaseRestService {
      */
     protected String getCalledMethodWithParamsBase(String methodName, String... paramNames) {
         String originalClassName = getOriginalClassName();
-        StringBuilder methodInfo = new StringBuilder(originalClassName.length() + methodName.length() + paramNames.length * 16).append(" ")
+        StringBuilder methodInfo = new StringBuilder(
+                originalClassName.length() + methodName.length() + paramNames.length * DEFAULT_BUFFER_SIZE_PER_PARAM).append(" ")
                 .append(originalClassName)
                 .append(".")
                 .append(methodName)

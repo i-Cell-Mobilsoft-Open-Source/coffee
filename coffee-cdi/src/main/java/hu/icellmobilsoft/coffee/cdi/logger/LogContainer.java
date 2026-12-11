@@ -51,6 +51,8 @@ public class LogContainer {
      * Default log maximum size
      */
     private static final int DEFAULT_LOG_MAX_SIZE = 1000;
+    private static final int DEFAULT_BUFFER_SIZE_PER_LOG = 32;
+    private static final int DEFAULT_BUFFER_SIZE_FOR_STACK_TRACE = 2048;
 
     /**
      * Log maximum size
@@ -286,7 +288,7 @@ public class LogContainer {
     /** {@inheritDoc} */
     @Override
     public String toString() {
-        StringBuilder msg = new StringBuilder(logs.size() * 32);
+        StringBuilder msg = new StringBuilder(logs.size() * DEFAULT_BUFFER_SIZE_PER_LOG);
         for (Log log : logs) {
             if (!msg.isEmpty()) {
                 msg.append("\n");
@@ -347,7 +349,7 @@ public class LogContainer {
      * @return parameter converted into string
      */
     public static String getFullStackTrace(Throwable t) {
-        StringWriter sw = new StringWriter(2048);
+        StringWriter sw = new StringWriter(DEFAULT_BUFFER_SIZE_FOR_STACK_TRACE);
         t.printStackTrace(new PrintWriter(sw));
         return sw.toString();
     }
