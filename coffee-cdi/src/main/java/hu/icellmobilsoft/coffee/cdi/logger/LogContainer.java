@@ -325,7 +325,7 @@ public class LogContainer {
     public LogLevel getHighestLogLevel() {
         LogLevel highestLogLevel = LogLevel.CUSTOM;
         for (Log log : logs) {
-            if (log.level == LogLevel.ERROR) {
+            if (LogLevel.ERROR == log.level) {
                 return LogLevel.ERROR;
             }
             if (log.level.ordinal() > highestLogLevel.ordinal()) {
