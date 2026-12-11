@@ -21,6 +21,10 @@ package hu.icellmobilsoft.coffee.tool.utils.stream;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 
 import jakarta.enterprise.inject.spi.CDI;
 
@@ -96,6 +100,47 @@ public class RequestLoggerInputStream extends InputStream {
         }
 
         return streamData;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <br>
+     * Extra functionality: On read the request entity data is appended from the original {@link InputStream} to an internal {@link StringBuilder}
+     * until a given limit is reached (or until the end of stream if log limit exceeds the length of the stream). Then publishes an event to log the
+     * given request message with the appended request entity.
+     *
+     */
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+        Objects.checkFromIndexSize(off, len, b.length);
+        int read;
+        try {
+            read = super.read(b, off, len);
+        } catch (IOException e) {
+            // hiba keletkezett az olvasasnal, logolni kell
+            prepareAndSendLoggingEvent();
+
+            isLogged = true;
+
+            throw e;
+        }
+
+        if (read != -1 && logCollectLimit != 0) {
+            // We collect the content of a stream for logging purposes as long as there is content and we have not reached the limit
+
+            int readCount = Math.min(logCollectLimit < 0 ? Integer.MAX_VALUE : logCollectLimit, read);
+            CharBuffer charBuffer = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(b, off, readCount));
+            entityLog.append(charBuffer.remaining());
+            logCollectLimit -= readCount;
+        } else if (!isLogged) {
+            // If we reach the end of the stream or reach the limit without logging yet, we send an event to trigger logging.
+            prepareAndSendLoggingEvent();
+
+            isLogged = true;
+        }
+
+        return read;
     }
 
     private void prepareAndSendLoggingEvent() {

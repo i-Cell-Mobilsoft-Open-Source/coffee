@@ -66,6 +66,8 @@ import hu.icellmobilsoft.coffee.se.function.BaseExceptionSupplier;
 @Dependent
 public class BaseService<T> {
 
+    private static final int DEFAULT_BUFFER_SIZE_PER_PARAM = 16;
+
     @SuppressWarnings("cdi-ambiguous-dependency")
     @Inject
     private EntityManager em;
@@ -1916,15 +1918,22 @@ public class BaseService<T> {
      * @return method info e.g. " getCustomerInfoByUserId(userId: [{0}])"
      */
     protected String getCalledMethodWithParamsBase(String methodName, String... paramNames) {
-        StringBuilder methodInfo = new StringBuilder(" ").append(getOriginalClassName()).append(".").append(methodName).append("(");
+        String originalClassName = getOriginalClassName();
+        if (paramNames == null) {
+            return " " + originalClassName + "." + methodName + "(";
+        }
+        StringBuilder methodInfo = new StringBuilder(
+                originalClassName.length() + methodName.length() + paramNames.length * DEFAULT_BUFFER_SIZE_PER_PARAM).append(" ")
+                .append(originalClassName)
+                .append(".")
+                .append(methodName)
+                .append("(");
         int index = 0;
-        if (paramNames != null) {
-            for (String paramName : paramNames) {
-                if (index > 0) {
-                    methodInfo.append(", ");
-                }
-                methodInfo.append(paramName).append(": [{").append(index++).append("}]");
+        for (String paramName : paramNames) {
+            if (index > 0) {
+                methodInfo.append(", ");
             }
+            methodInfo.append(paramName).append(": [{").append(index++).append("}]");
         }
         return methodInfo.toString();
     }
