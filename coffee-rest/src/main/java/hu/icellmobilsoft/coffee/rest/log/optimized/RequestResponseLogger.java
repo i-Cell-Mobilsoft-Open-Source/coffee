@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.Map;
 
 import jakarta.enterprise.context.Dependent;
-import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.container.ContainerRequestContext;
@@ -40,8 +39,6 @@ import jakarta.ws.rs.ext.WriterInterceptorContext;
 
 import org.apache.commons.lang3.StringUtils;
 
-import hu.icellmobilsoft.coffee.cdi.logger.AppLogger;
-import hu.icellmobilsoft.coffee.cdi.logger.ThisLogger;
 import hu.icellmobilsoft.coffee.rest.log.annotation.LogSpecifier;
 import hu.icellmobilsoft.coffee.rest.log.annotation.enumeration.LogSpecifierTarget;
 import hu.icellmobilsoft.coffee.rest.utils.RestLoggerUtil;
@@ -81,10 +78,6 @@ public class RequestResponseLogger {
     /** Constant <code>SKIP_PATH_POSTFIX_XSD=".xsd"</code> */
     public static final String SKIP_PATH_POSTFIX_XSD = ".xsd";
 
-    @Inject
-    @ThisLogger
-    private AppLogger log;
-
     /**
      * Default constructor, constructs a new object.
      */
@@ -100,11 +93,11 @@ public class RequestResponseLogger {
      * @return HTTP request header or null if invalid parameter
      */
     protected String printRequestHeaders(Map<String, List<String>> headerValues) {
-        StringBuilder sb = new StringBuilder(32);
-        sb.append(REQUEST_PREFIX).append("-- Header parameters:").append('\n');
+        String prefix = RESPONSE_PREFIX + "-- Header parameters:\n";
         if (headerValues == null) {
-            return sb.toString();
+            return prefix;
         }
+        StringBuilder sb = new StringBuilder(32 + headerValues.size() * 32).append(prefix);
         for (Map.Entry<String, List<String>> param : headerValues.entrySet()) {
             for (String value : param.getValue()) {
                 String key = param.getKey();
@@ -358,11 +351,11 @@ public class RequestResponseLogger {
      * @return header parameter values
      */
     public String printResponseHeaders(Map<String, List<Object>> headerValues) {
-        StringBuilder sb = new StringBuilder(32);
-        sb.append(RESPONSE_PREFIX).append("-- Header parameters:").append('\n');
+        String prefix = RESPONSE_PREFIX + "-- Header parameters:\n";
         if (headerValues == null) {
-            return sb.toString();
+            return prefix;
         }
+        StringBuilder sb = new StringBuilder(32 + headerValues.size() * 32).append(prefix);
         for (Map.Entry<String, List<Object>> param : headerValues.entrySet()) {
             sb.append(RESPONSE_PREFIX).append(param.getKey()).append(": ").append(param.getValue()).append('\n');
         }
