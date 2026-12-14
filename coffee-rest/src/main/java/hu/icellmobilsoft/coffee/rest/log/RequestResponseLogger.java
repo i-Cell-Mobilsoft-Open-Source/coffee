@@ -433,8 +433,7 @@ public class RequestResponseLogger {
         if (entity == null) {
             return null;
         }
-        StringBuilder sb = new StringBuilder();
-        String entityText = null;
+        String entityText;
         if (entity instanceof String) {
             entityText = (String) entity;
         } else if (mediaType != null && MediaType.APPLICATION_JSON_TYPE.getSubtype().equals(mediaType.getSubtype())) {
@@ -453,8 +452,7 @@ public class RequestResponseLogger {
             entityText = StringHelper.maskValueInXmlJson(entityText);
         }
 
-        sb.append(prefix).append("entity: [").append(entityText).append("]\n");
-        return sb.toString();
+        return prefix + "entity: [" + entityText + "]\n";
     }
 
     /**

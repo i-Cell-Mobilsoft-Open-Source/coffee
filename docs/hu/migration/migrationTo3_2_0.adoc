@@ -17,3 +17,10 @@ A változtatások nem eredményeznek átállási munkálatokat, visszafelé komp
 
 .Migration
 A változtatások nem eredményeznek átállási munkálatokat, visszafelé kompatibilis.
+
+== coffee-cdi
+
+* optimized logging
+
+.Migration
+A változtatások nem eredményeznek átállási munkálatokat, visszafelé kompatibilis.

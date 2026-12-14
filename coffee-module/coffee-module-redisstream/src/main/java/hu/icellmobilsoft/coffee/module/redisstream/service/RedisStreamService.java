@@ -219,10 +219,10 @@ public class RedisStreamService {
         // We requested only one item from it; there won't be more
         StreamEntry entry = stream.getValue().get(0);
         if (log.isTraceEnabled()) {
-            StringBuilder sb = new StringBuilder("Consumed one entry from:");
-            sb.append("\nStream key [" + stream.getKey() + "] ");
-            sb.append("\n  ID: [" + entry.getID() + "], values: [");
-            entry.getFields().forEach((key, value) -> sb.append("\n    Key[" + key + "]: Value[" + value + "]"));
+            StringBuilder sb = new StringBuilder(64).append("Consumed one entry from:");
+            sb.append("\nStream key [").append(stream.getKey()).append("] ");
+            sb.append("\n  ID: [").append(entry.getID()).append("], values: [");
+            entry.getFields().forEach((key, value) -> sb.append("\n    Key[").append(key).append("]: Value[").append(value).append("]"));
             sb.append("\n]");
             log.trace(sb.toString());
         }

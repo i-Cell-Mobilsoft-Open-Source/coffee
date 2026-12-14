@@ -119,7 +119,9 @@ public class JsonUtil {
     public static String toJson(Object dto) throws JsonConversionException {
         try {
             String json = getJsonbContext().toJson(dto);
-            LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            }
             return json;
         } catch (JsonbException e) {
             throw new JsonConversionException(MessageFormat.format(ERROR_OBJECT_TO_JSON, dto.getClass()), e);
@@ -148,7 +150,9 @@ public class JsonUtil {
     public static Optional<String> toJsonOpt(Object dto) {
         try {
             String json = getJsonbContext().toJson(dto);
-            LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            }
             return Optional.ofNullable(json);
         } catch (JsonbException e) {
             LOGGER.warn(MessageFormat.format(ERROR_OBJECT_TO_JSON, dto.getClass()), e);
@@ -172,7 +176,9 @@ public class JsonUtil {
     public static <T> T toObject(String json, Type typeOfT) throws JsonConversionException {
         try {
             T dto = getJsonbContext().fromJson(json, typeOfT);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
             throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, typeOfT.getClass()), e);
@@ -195,10 +201,12 @@ public class JsonUtil {
     public static <T> T toObject(String json, Class<T> clazz) throws JsonConversionException {
         try {
             T dto = getJsonbContext().fromJson(json, clazz);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
-            throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, clazz.getClass()), e);
+            throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, clazz), e);
         }
     }
 
@@ -218,7 +226,9 @@ public class JsonUtil {
     public static <T> T toObject(Reader reader, Type typeOfT) throws JsonConversionException {
         try {
             T dto = getJsonbContext().fromJson(reader, typeOfT);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
             throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, typeOfT.getClass()), e);
@@ -241,10 +251,12 @@ public class JsonUtil {
     public static <T> T toObject(Reader reader, Class<T> clazz) throws JsonConversionException {
         try {
             T dto = getJsonbContext().fromJson(reader, clazz);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
-            throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, clazz.getClass()), e);
+            throw new JsonConversionException(MessageFormat.format(ERROR_JSON_TO_OBJECT, clazz), e);
         }
     }
 
@@ -262,7 +274,9 @@ public class JsonUtil {
     public static <T> Optional<T> toObjectOpt(String json, Class<T> classType) {
         try {
             T dto = getJsonbContext().fromJson(json, classType);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return Optional.ofNullable(dto);
         } catch (JsonbException e) {
             LOGGER.warn(MessageFormat.format(ERROR_JSON_TO_OBJECT, classType), e);
@@ -287,7 +301,9 @@ public class JsonUtil {
     public static <T> T toObjectUncheckedEx(String json, Type typeOfT) throws BaseException {
         try {
             T dto = toObjectUncheckedGson(json, typeOfT);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
             throw new BaseException(
@@ -377,7 +393,9 @@ public class JsonUtil {
     public static String toJsonEx(Object dto) throws BaseException {
         try {
             String json = toJsonGson(dto);
-            LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_JSON_SUCCESSFUL_0, StringUtils.abbreviate(json, 1000));
+            }
             return json;
         } catch (Exception e) {
             throw new BaseException(
@@ -404,7 +422,9 @@ public class JsonUtil {
     public static <T> T toObjectEx(String json, Class<T> classType) throws BaseException {
         try {
             T dto = toObjectGson(json, classType);
-            LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug(CONVERTING_TO_OBJECT_SUCCESSFUL_0, dto);
+            }
             return dto;
         } catch (Exception e) {
             throw new BaseException(

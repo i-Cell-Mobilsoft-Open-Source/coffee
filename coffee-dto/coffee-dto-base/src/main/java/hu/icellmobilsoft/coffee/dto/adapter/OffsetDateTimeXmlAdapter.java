@@ -54,11 +54,11 @@ public class OffsetDateTimeXmlAdapter extends XmlAdapter<String, OffsetDateTime>
          * Object to marshall as OffsetDateTime. Valid values are UTC time in millis represented by {@link Number} or {@link String}; and
          * ISO_OFFSET_DATE_TIME or ISO_LOCAL_DATE_TIME ('2011-12-03T10:15:30+01:00' or '2011-12-03T10:15:30') representation of date as {@link String}
          */
-        try {
+        if (v.contains("-")) {
+            return parseString(v);
+        } else {
             long timeInMillis = Long.parseLong(v);
             return parseLong(timeInMillis);
-        } catch (NumberFormatException e) {
-            return parseString(v);
         }
     }
 

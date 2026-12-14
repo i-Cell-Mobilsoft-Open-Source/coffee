@@ -147,7 +147,7 @@ public abstract class BaseRestLogger implements ContainerRequestFilter, WriterIn
             printResponseHeaders(message, context);
 
             OutputStream originalResponseStream = context.getOutputStream();
-            byte[] entity = new byte[0];
+            byte[] entity;
             int maxResponseEntityLogSize = requestResponseLogger.getMaxResponseEntityLogSize(context);
             if (maxResponseEntityLogSize != LogSpecifier.NO_LOG) {
                 var responseEntityCollectorOutputStream = new ResponseEntityCollectorOutputStream(originalResponseStream, maxResponseEntityLogSize);
@@ -156,6 +156,7 @@ public abstract class BaseRestLogger implements ContainerRequestFilter, WriterIn
                 context.proceed();
                 entity = responseEntityCollectorOutputStream.getEntity();
             } else {
+                entity = new byte[0];
                 context.proceed();
             }
 

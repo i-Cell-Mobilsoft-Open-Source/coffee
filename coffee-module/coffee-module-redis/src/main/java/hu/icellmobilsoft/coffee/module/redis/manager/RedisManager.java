@@ -108,20 +108,21 @@ public class RedisManager {
      * @return concatenated log string
      */
     protected String getCalledMethodWithParamsType(String functionName, Object... params) {
-        StringBuilder functionInfo = new StringBuilder(" ").append(functionName).append("(");
+        if (params == null) {
+            return " " + functionName + "()";
+        }
+        StringBuilder functionInfo = new StringBuilder(functionName.length() + params.length * 16).append(" ").append(functionName).append("(");
         int index = 0;
-        if (params != null) {
-            for (Object param : params) {
-                if (index > 0) {
-                    functionInfo.append(", ");
-                }
-                if (param != null) {
-                    functionInfo.append(param.getClass().getTypeName());
-                } else {
-                    functionInfo.append(param);
-                }
-                index++;
+        for (Object param : params) {
+            if (index > 0) {
+                functionInfo.append(", ");
             }
+            if (param != null) {
+                functionInfo.append(param.getClass().getTypeName());
+            } else {
+                functionInfo.append(param);
+            }
+            index++;
         }
         return functionInfo.append(")").toString();
     }

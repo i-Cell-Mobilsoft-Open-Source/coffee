@@ -51,6 +51,8 @@ public class LogContainer {
      * Default log maximum size
      */
     private static final int DEFAULT_LOG_MAX_SIZE = 1000;
+    private static final int DEFAULT_BUFFER_SIZE_PER_LOG = 32;
+    private static final int DEFAULT_BUFFER_SIZE_FOR_STACK_TRACE = 2048;
 
     /**
      * Log maximum size
@@ -286,7 +288,7 @@ public class LogContainer {
     /** {@inheritDoc} */
     @Override
     public String toString() {
-        StringBuilder msg = new StringBuilder(logs.size() * 16);
+        StringBuilder msg = new StringBuilder(logs.size() * DEFAULT_BUFFER_SIZE_PER_LOG);
         for (Log log : logs) {
             if (!msg.isEmpty()) {
                 msg.append("\n");
@@ -300,10 +302,10 @@ public class LogContainer {
         return MessageFormat.format(format, arguments);
     }
 
-    private class Log {
-        private LocalDateTime logDateTime;
-        private LogLevel level;
-        private String message;
+    private static class Log {
+        private final LocalDateTime logDateTime;
+        private final LogLevel level;
+        private final String message;
 
         private Log(LogLevel level, String message) {
             this.logDateTime = LocalDateTime.now();
@@ -313,7 +315,7 @@ public class LogContainer {
 
         @Override
         public String toString() {
-            return MessageFormat.format("[{0}] {1}: {2}", DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(logDateTime), level, message);
+            return "[" + DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(logDateTime) + "] " + level + ": " + message;
         }
     }
 
@@ -325,6 +327,9 @@ public class LogContainer {
     public LogLevel getHighestLogLevel() {
         LogLevel highestLogLevel = LogLevel.CUSTOM;
         for (Log log : logs) {
+            if (LogLevel.ERROR == log.level) {
+                return LogLevel.ERROR;
+            }
             if (log.level.ordinal() > highestLogLevel.ordinal()) {
                 highestLogLevel = log.level;
             }
@@ -333,13 +338,7 @@ public class LogContainer {
     }
 
     private static String getFullStackTrace(String msg, Throwable t) {
-        StringWriter sw = new StringWriter();
-        sw.append(msg);
-        sw.append(" > stacktrace: \n");
-        sw.append("[");
-        sw.append(getFullStackTrace(t));
-        sw.append("]");
-        return sw.toString();
+        return msg + " > stacktrace: \n" + "[" + getFullStackTrace(t) + "]";
     }
 
     /**
@@ -350,7 +349,7 @@ public class LogContainer {
      * @return parameter converted into string
      */
     public static String getFullStackTrace(Throwable t) {
-        StringWriter sw = new StringWriter();
+        StringWriter sw = new StringWriter(DEFAULT_BUFFER_SIZE_FOR_STACK_TRACE);
         t.printStackTrace(new PrintWriter(sw));
         return sw.toString();
     }
