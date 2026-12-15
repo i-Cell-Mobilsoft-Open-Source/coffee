@@ -53,6 +53,23 @@ public class SimpleEntity extends AbstractAuditEntity {
 }
 ----
 
+==== Jakarta Data (StatelessSession)
+A Jakarta Data repository-k (`@Insert`, `@Update`, `@Save`) Hibernate `StatelessSession`-re épülnek.
+Ezeken a JPA entity listener-ek (`AuditProvider`, `TimestampsProvider`) nem érvényesülnek: a `@PrePersist` / `@PreUpdate` callback-ek azután futnak le,
+hogy a Hibernate már kiolvasta az entitás állapotát, így az általuk beállított értékek nem kerülnek az SQL-be, és az audit oszlopok `NULL` értékkel
+kerülnek az adatbázisba. A `@Save` (upsert) egyetlen callback-et sem vált ki.
+
+Ezekhez a műveletekhez a `StatelessAuditListener` írja az audit értékeket a mentett állapotba a Bean Validation előtt:
+`@Insert` és `@Update` esetén a JPA callback-ek által beállított értékeket másolja át, `@Save` esetén (ami nem fut callback-et) ugyanazzal
+az `AuditProvider` és `TimestampsProvider` logikával állítja be őket. Az `AuditIntegrator` automatikusan regisztrálja (`META-INF/services/org.hibernate.integrator.spi.Integrator`),
+Quarkus-ban és WildFly-ban sincs szükség konfigurációra. A hagyományos session (`EntityManager`, pl. `BaseService`) eseményeit figyelmen kívül hagyja,
+az ilyen entitásokat kizárólag a JPA entity listener-ek kezelik.
+
+NOTE: A `@Save` upsert (egyetlen `MERGE` utasítás), nem tudható előre, hogy a sor létezik-e.
+Ha az entitás létrehozási tulajdonsága (`@CreatedOn`, `@CreatedBy`) már ki van töltve, update-ként kezeli.
+Egyébként insert-ként kezeli, és a módosítási értékeket nem állítja be.
+Az `updatable = false` létrehozási oszlopokat meglévő sornál soha nem írja felül.
+
 === Version oszlop
 A version oszlop egy kizárolag technikai célra használt elem mely az `AbstractEntity.java` osztályon van definiálva. Hibernate használja @Version annotáción keresztül, ezzel biztosítva, hogy egy merge művelet idején az entitás sértetlen maradhasson optimistic lock konkurenciavezérlést használva.
 
