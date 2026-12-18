@@ -22,9 +22,12 @@ package hu.icellmobilsoft.coffee.tool.gson;
 import java.lang.reflect.Type;
 import java.text.MessageFormat;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+
+import org.apache.commons.lang3.Strings;
 
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
@@ -67,7 +70,14 @@ public class OffsetDateTimeConverter implements JsonSerializer<OffsetDateTime>, 
             Instant instant = Instant.ofEpochMilli(jsonPrimitive.getAsLong());
             return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
         } else {
-            return OffsetDateTime.parse(json.getAsString(), DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+            String string = json.getAsString();
+
+            if (Strings.CS.containsAny(string, "Z", "+")) {
+                return OffsetDateTime.parse(string, DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+            } else {
+                LocalDateTime localDateTime = LocalDateTime.parse(string, DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+                return OffsetDateTime.of(localDateTime, ZoneOffset.UTC);
+            }
         }
     }
 
