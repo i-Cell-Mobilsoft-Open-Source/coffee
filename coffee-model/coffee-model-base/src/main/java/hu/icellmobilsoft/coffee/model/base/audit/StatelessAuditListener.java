@@ -70,7 +70,12 @@ public class StatelessAuditListener extends AbstractProvider implements PreInser
         super();
     }
 
-    private AuditProvider auditProvider() {
+    /**
+     * Returns the {@link AuditProvider} instance, lazily initialized via CDI if not already set.
+     *
+     * @return the {@link #auditProvider} instance
+     */
+    protected AuditProvider getAuditProvider() {
         if (auditProvider == null) {
             auditProvider = CDI.current().select(AuditProvider.class).get();
         }
@@ -118,13 +123,13 @@ public class StatelessAuditListener extends AbstractProvider implements PreInser
 
     private void persist(Object entity, Object[] state, String[] propertyNames) {
         timestampsProvider.prePersist(entity);
-        auditProvider().prePersist(entity);
+        getAuditProvider().prePersist(entity);
         syncState(entity, state, propertyNames);
     }
 
     private void update(Object entity, Object[] state, String[] propertyNames) {
         timestampsProvider.preUpdate(entity);
-        auditProvider().preUpdate(entity);
+        getAuditProvider().preUpdate(entity);
         syncState(entity, state, propertyNames);
     }
 
