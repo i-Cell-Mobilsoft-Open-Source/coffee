@@ -21,7 +21,11 @@ package hu.icellmobilsoft.coffee.tool.gson;
 
 import java.lang.reflect.Type;
 import java.text.MessageFormat;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
@@ -32,7 +36,6 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 
 import hu.icellmobilsoft.coffee.se.logging.Logger;
-import hu.icellmobilsoft.coffee.tool.utils.date.DateParseHelper;
 import hu.icellmobilsoft.coffee.tool.utils.date.DatePrintUtil;
 
 /**
@@ -53,20 +56,22 @@ public class LocalDateConverter implements JsonSerializer<LocalDate>, JsonDeseri
         super();
     }
 
-    /** {@inheritDoc} */
     @Override
     public LocalDate deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-        String offsetDateTimAsString = json.getAsString();
-        try {
-            return DateParseHelper.parseLocalDateEx(offsetDateTimAsString);
-        } catch (Exception e) {
-            String msg = MessageFormat.format("Could not deserialize value:[{0}]!", offsetDateTimAsString);
-            LOGGER.error(msg, e);
-            throw new JsonParseException(msg, e);
+        if (json.isJsonNull()) {
+            return null;
+        }
+
+        JsonPrimitive jsonPrimitive = json.getAsJsonPrimitive();
+
+        if (jsonPrimitive.isNumber()) {
+            Instant instant = Instant.ofEpochMilli(jsonPrimitive.getAsLong());
+            return LocalDateTime.ofInstant(instant, ZoneOffset.UTC).toLocalDate();
+        } else {
+            return LocalDate.parse(json.getAsString(), DateTimeFormatter.ISO_DATE);
         }
     }
 
-    /** {@inheritDoc} */
     @Override
     public JsonElement serialize(LocalDate src, Type typeOfSrc, JsonSerializationContext context) {
         try {

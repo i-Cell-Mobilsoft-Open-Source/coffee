@@ -10,6 +10,7 @@
 ** yasson 3.0.4 -> 3.0.5
 ** jedis 7.2.1 -> 8.0.2
 ** opencsv 5.5.2 -> 5.12.0
+** gson 2.13.1 -> 2.15.0
 * commons-collections eltávolitásra került (már csak az opencsv-ből van használva)
 
 .Migration
@@ -86,6 +87,7 @@ A projektekben az importokat frissíteni kell:
 A `coffee-tool` fordításához és tesztjeihez továbbra is elérhető, de ezen a függőségen keresztül
 nem kerül automatikusan a felhasználó alkalmazás classpathjára.
 Más függőség, például a `coffee-module-redis` vagy a `coffee-module-mongodb`, továbbra is behozhatja a Gsont.
+* java.time gson converter-erek optimalizálva lettek
 
 .Migration
 A korábbi Gson-alapú metódusok, köztük a már deprecated metódusok, eltűntek a `JsonUtil` osztályból.
