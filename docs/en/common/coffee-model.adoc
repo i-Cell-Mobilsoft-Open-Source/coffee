@@ -77,6 +77,23 @@ public class SimpleEntity extends AbstractAuditEntity {
 }
 ----
 
+==== Jakarta Data (StatelessSession)
+Jakarta Data repositories (`@Insert`, `@Update`, `@Save`) are backed by a Hibernate `StatelessSession`.
+The JPA entity listeners (`AuditProvider`, `TimestampsProvider`) do not take effect there: the `@PrePersist` / `@PreUpdate` callbacks run after
+Hibernate has read the entity state, so the values they set do not reach the SQL statement and the audit columns are written as `NULL`.
+`@Save` (upsert) triggers no callback at all.
+
+For these operations the `StatelessAuditListener` writes the audit values into the persisted state before the Bean Validation:
+for `@Insert` and `@Update` it copies the values set by the JPA callbacks, for `@Save` (which runs no callback) it sets them with the same
+`AuditProvider` and `TimestampsProvider` logic. It is registered automatically by the `AuditIntegrator` (`META-INF/services/org.hibernate.integrator.spi.Integrator`),
+no configuration is needed in Quarkus or WildFly. Events of a regular session (`EntityManager`, e.g. `BaseService`) are ignored,
+those entities are handled by the JPA entity listeners only.
+
+NOTE: `@Save` is an upsert (a single `MERGE` statement), the existence of the row is not known in advance.
+If a creation property (`@CreatedOn`, `@CreatedBy`) of the entity is already filled, it is handled as an update.
+Otherwise it is handled as an insert, and the modification values are not set.
+The `updatable = false` creation columns are never overwritten for an existing row.
+
 === Version column
 The version column is a strictly technical element defined in the `AbstractEntity.java` class. It is used by Hibernate via @Version annotation, ensuring that during a merge operation the entity can remain intact using optimistic lock concurrency control.
 

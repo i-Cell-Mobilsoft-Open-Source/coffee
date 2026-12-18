@@ -128,3 +128,14 @@ The changes do not result in any migration work, it is backwards compatible.
 
 .Migration
 Will be removed in the future, but for now the changes are backwards compatible doesn't need any migration.
+
+=== Audit columns with Jakarta Data
+
+The `AuditProvider` and `TimestampsProvider` JPA entity listeners do not take effect for the Jakarta Data repositories
+(`@Insert`, `@Update`, `@Save`), which use a Hibernate `StatelessSession`: the audit columns were written as `NULL`.
+`coffee-model-base` now registers the `StatelessAuditListener` automatically (Hibernate `Integrator`, discovered through `META-INF/services`)
+for the `StatelessSession` operations.
+
+.Migration
+No configuration is needed.
+See <<common_coffee-model,coffee-model>> for the details.

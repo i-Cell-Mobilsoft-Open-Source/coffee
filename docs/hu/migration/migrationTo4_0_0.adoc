@@ -129,3 +129,14 @@ A változtatások visszafelé kompatibilisek, migrációs lépés nem szüksége
 
 .Migration
 A jövőben el lesz távolítva, de a jelenlegi változtatások visszafelé kompatibilisek, és nincs szükség migrációra.
+
+=== Audit oszlopok Jakarta Data esetén
+
+Az `AuditProvider` és a `TimestampsProvider` JPA entity listener-ek nem érvényesülnek a Jakarta Data repository-kra
+(`@Insert`, `@Update`, `@Save`), amik Hibernate `StatelessSession`-t használnak: az audit oszlopok `NULL` értékkel kerültek az adatbázisba.
+A `coffee-model-base` mostantól automatikusan regisztrálja a `StatelessAuditListener`-t (Hibernate `Integrator`, `META-INF/services`-en keresztül)
+a `StatelessSession` műveletekhez.
+
+.Migráció
+Konfigurációra nincs szükség.
+A részletek a <<common_coffee-model,coffee-model>> fejezetben.
