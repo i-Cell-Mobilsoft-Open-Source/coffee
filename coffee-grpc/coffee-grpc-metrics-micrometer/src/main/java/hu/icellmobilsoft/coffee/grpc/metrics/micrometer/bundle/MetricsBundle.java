@@ -19,6 +19,7 @@
  */
 package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.function.Function;
 
@@ -40,6 +41,8 @@ public class MetricsBundle {
     private Function<Code, Timer> timerCodeFunction;
 
     private LocalDateTime startTime;
+
+    private Timer.Sample timerSample;
 
     /**
      * Default constructor, constructs a new object.
@@ -107,21 +110,64 @@ public class MetricsBundle {
 
     /**
      * Gets the start time of the process
-     * 
+     *
      * @return process start time
+     * @deprecated wall-clock time; since 4.0.0 the duration is measured by {@link #getTimerSample()}
      */
+    @Deprecated(since = "4.0.0")
     public LocalDateTime getStartTime() {
         return startTime;
     }
 
     /**
      * Sets the start time of the process
-     * 
+     *
      * @param startTime
      *            metric timer start time
+     * @deprecated wall-clock time; since 4.0.0 it is used to measure the duration only if no {@link #setTimerSample(Timer.Sample) timer
+     *             sample} is set
      */
+    @Deprecated(since = "4.0.0")
     public void setStartTime(LocalDateTime startTime) {
         this.startTime = startTime;
+    }
+
+    /**
+     * Gets the timer sample started when the call started. It measures the process duration with the monotonic clock of the meter registry.
+     *
+     * @return started timer sample, or {@code null} if not set
+     * @since 4.0.0
+     */
+    public Timer.Sample getTimerSample() {
+        return timerSample;
+    }
+
+    /**
+     * Sets the timer sample started when the call started.
+     *
+     * @param timerSample
+     *            timer sample started on the meter registry, e.g. {@code Timer.start(meterRegistry)}
+     * @since 4.0.0
+     */
+    public void setTimerSample(Timer.Sample timerSample) {
+        this.timerSample = timerSample;
+    }
+
+    /**
+     * Records the process duration on the timer of the given status code. The duration is measured by the {@link #getTimerSample() timer
+     * sample} (monotonic clock of the meter registry); without a sample it falls back to the deprecated wall-clock start time.
+     *
+     * @param code
+     *            final status code of the call, the status tag of the timer
+     * @since 4.0.0
+     */
+    public void recordDuration(Code code) {
+        Timer timer = timerCodeFunction.apply(code);
+        if (timerSample != null) {
+            timerSample.stop(timer);
+        } else {
+            timer.record(Duration.between(startTime, LocalDateTime.now()));
+        }
     }
 
 }

@@ -83,4 +83,66 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <!-- Coverage of the runtime module by the deployment tests (Quarkus build-time instrumentation, test scope only):
+                 mvn clean verify -Dquarkus-coverage -->
+            <id>quarkus-coverage</id>
+            <activation>
+                <property>
+                    <name>quarkus-coverage</name>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>io.quarkus</groupId>
+                    <artifactId>quarkus-jacoco-deployment</artifactId>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <plugin>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <systemPropertyVariables>
+                                <quarkus.jacoco.data-file>${project.build.directory}/jacoco-reports/jacoco-quarkus.exec</quarkus.jacoco.data-file>
+                                <quarkus.jacoco.reuse-data-file>true</quarkus.jacoco.reuse-data-file>
+                                <quarkus.jacoco.instrument-artifacts.runtime.group-id>hu.icellmobilsoft.coffee.quarkus</quarkus.jacoco.instrument-artifacts.runtime.group-id>
+                                <quarkus.jacoco.instrument-artifacts.runtime.artifact-id>coffee-grpc-extension</quarkus.jacoco.instrument-artifacts.runtime.artifact-id>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <!-- Combined runtime-module report: the Quarkus data file (@QuarkusUnitTest apps) plus the surefire JaCoCo agent
+                             data file (plain JUnit tests of this module that call runtime classes directly). Both record the same
+                             runtime class files (same JaCoCo class ids), so JaCoCo merges their probes per class without double counting.
+                             Needs the runtime module in the reactor (-am or full build): target/jacoco-report-combined/jacoco.xml -->
+                        <groupId>org.jacoco</groupId>
+                        <artifactId>jacoco-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>quarkus-coverage-runtime-report</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>report-aggregate</goal>
+                                </goals>
+                                <configuration>
+                                    <dataFileIncludes>
+                                        <dataFileInclude>target/jacoco-reports/jacoco-quarkus.exec</dataFileInclude>
+                                        <dataFileInclude>target/jacoco-reports/jacoco-ut.exec</dataFileInclude>
+                                    </dataFileIncludes>
+                                    <includes>
+                                        <include>hu/icellmobilsoft/coffee/quarkus/extension/grpc/**</include>
+                                    </includes>
+                                    <outputDirectory>${project.build.directory}/jacoco-report-combined</outputDirectory>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

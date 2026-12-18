@@ -16,7 +16,7 @@ We use our own binding instead of the `org.eclipse.microprofile.opentracing.Trac
 The bindings in the extension are used to make the different technologies of the modules traceable.
 
 === OpenTraceInterceptor
-The interceptor handles methods annotated with `hu.icellmobilsoft.coffee.cdi.trace.annotation.Traced`. This is used by the `OpenTraceInterceptor`. With this solution, it becomes easy to later replace/modify the trace interceptor's behavior. It automatically handles the trace flow for rest, redis, redis-stream, etcd and gRPC.
+The interceptor handles methods annotated with `hu.icellmobilsoft.coffee.cdi.trace.annotation.Traced`. This is used by the `OpenTraceInterceptor`. With this solution, it becomes easy to later replace/modify the trace interceptor's behavior. It automatically handles the trace flow for rest, redis, redis-stream and etcd. gRPC tracing is provided by `coffee-grpc-traces-mptelemetry`.
 
 === coffee-module-redis trace
 The `OpenTraceInterceptor` works with span values filled in the `@Traced` annotation. If the value of `@Traced.component` in the annotation is 'Jedis'
@@ -28,6 +28,9 @@ A new trace is started with the tag values specified via the `@Traced` annotatio
 
 === coffee-module-etcd trace
 The `ConfigEtcdHandler` has been annotated, the method calls in it will return trace data.
+
+=== coffee-grpc-traces-mptelemetry
+The `GrpcServerTelemetryProducer` provides the server-side instrumenting interceptor, and the `GrpcClientTelemetryInterceptor` (`@GrpcGlobalInterceptor`) provides the client-side one. The `coffee-grpc-traces-mpopentracing` module was removed in 4.0.0.
 
 === coffee-deltaspike-data trace
 The `OpenTraceHandler` manages the channeling of database operations in the repository layer into the trace flow.

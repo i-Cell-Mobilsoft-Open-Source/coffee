@@ -19,8 +19,6 @@
  */
 package hu.icellmobilsoft.coffee.grpc.metrics.micrometer.server;
 
-import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.function.Supplier;
 
 import hu.icellmobilsoft.coffee.grpc.metrics.micrometer.bundle.MetricsBundle;
@@ -84,7 +82,7 @@ public class MetricsServerCallListener<ReqT> extends ForwardingServerCallListene
     }
 
     private void updateTimer(Code responseCode) {
-        metricBundle.getTimerCodeFunction().apply(responseCode).record(Duration.between(metricBundle.getStartTime(), LocalDateTime.now()));
+        metricBundle.recordDuration(responseCode);
     }
 
 }

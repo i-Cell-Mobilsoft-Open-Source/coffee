@@ -1,0 +1,18 @@
+[#common_coffee-quarkus-extensions-coffee-grpc-extension]
+= coffee-grpc-extension
+
+The `coffee-grpc-extension` integrates the runtime-independent `coffee-grpc-core` (context propagation, payload logging, error mapping) into the Quarkus gRPC extension (`quarkus-grpc`), and enforces the unified (Vert.x HTTP) server mode.
+
+Declare only the runtime artifact; Quarkus resolves the deployment module.
+
+.pom.xml
+[source,xml]
+----
+    <dependency>
+        <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+        <artifactId>coffee-grpc-extension</artifactId>
+        <version>${version.hu.icellmobilsoft.coffee}</version>
+    </dependency>
+----
+
+The registered interceptors, the supported server mode, deadline handling, the `@LogSpecifier` support of Mutiny services, the native image notes and the limitations are described in <<common_core_coffee-grpc_quarkus,Quarkus extension (coffee-grpc-extension)>> of the coffee-grpc documentation.

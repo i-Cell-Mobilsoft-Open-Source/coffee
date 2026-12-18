@@ -22,18 +22,22 @@ package hu.icellmobilsoft.coffee.grpc.traces.telemetry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.spi.Prioritized;
 import jakarta.inject.Inject;
 
-import hu.icellmobilsoft.coffee.grpc.traces.api.ClientTracesInterceptorQualifier;
-import hu.icellmobilsoft.coffee.grpc.traces.api.ServerTracesInterceptorQualifier;
-import io.grpc.ClientInterceptor;
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcGlobalInterceptor;
+import hu.icellmobilsoft.coffee.grpc.api.interceptor.GrpcInterceptorOrder;
+import io.grpc.Metadata;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
 import io.grpc.ServerInterceptor;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.instrumentation.grpc.v1_6.GrpcTelemetry;
 
 /**
- * Produces gRPC telemetry server interceptor
- * 
+ * Produces the gRPC telemetry server interceptor as a {@code @GrpcGlobalInterceptor} with the fixed WildFly tracing priority
+ * ({@link GrpcInterceptorOrder#WILDFLY_TRACING}, outermost). The client side is produced by {@link GrpcClientTelemetryInterceptor}.
+ *
  * @author czenczl
  * @since 2.5.0
  *
@@ -58,23 +62,32 @@ public class GrpcServerTelemetryProducer {
      */
     @Produces
     @Dependent
-    @ServerTracesInterceptorQualifier
+    @GrpcGlobalInterceptor
     public ServerInterceptor produceServerInterceptor() {
         GrpcTelemetry grpcTelemetry = GrpcTelemetry.create(openTelemetry);
-        return grpcTelemetry.newServerInterceptor();
+        return new TracingServerInterceptor(grpcTelemetry.newServerInterceptor());
     }
 
     /**
-     * Returns a new {@link ClientInterceptor} to instrument gRPC calls
-     * 
-     * @return the client interceptor
+     * The OpenTelemetry interceptor with the priority the WildFly server registry reads through {@link Prioritized}.
      */
-    @Produces
-    @Dependent
-    @ClientTracesInterceptorQualifier
-    public ClientInterceptor produceClientInterceptor() {
-        GrpcTelemetry grpcTelemetry = GrpcTelemetry.create(openTelemetry);
-        return grpcTelemetry.newClientInterceptor();
-    }
+    private static final class TracingServerInterceptor implements ServerInterceptor, Prioritized {
 
+        private final ServerInterceptor delegate;
+
+        private TracingServerInterceptor(ServerInterceptor delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call, Metadata headers,
+                ServerCallHandler<ReqT, RespT> next) {
+            return delegate.interceptCall(call, headers, next);
+        }
+
+        @Override
+        public int getPriority() {
+            return GrpcInterceptorOrder.WILDFLY_TRACING;
+        }
+    }
 }

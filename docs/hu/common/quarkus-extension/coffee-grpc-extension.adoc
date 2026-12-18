@@ -1,0 +1,18 @@
+[#common_coffee-quarkus-extensions-coffee-grpc-extension]
+= coffee-grpc-extension
+
+A `coffee-grpc-extension` a runtime-független `coffee-grpc-core` modult (context propagation, payload logging, hibaleképezés) illeszti a Quarkus gRPC extensionhöz (`quarkus-grpc`), és kikényszeríti az egyesített (Vert.x HTTP) szerver módot.
+
+Csak a runtime artifactot kell megadni, a deployment modult a Quarkus oldja fel.
+
+.pom.xml
+[source,xml]
+----
+    <dependency>
+        <groupId>hu.icellmobilsoft.coffee.quarkus</groupId>
+        <artifactId>coffee-grpc-extension</artifactId>
+        <version>${version.hu.icellmobilsoft.coffee}</version>
+    </dependency>
+----
+
+A regisztrált interceptorokat, a támogatott szerver módot, a deadline kezelést, a Mutiny service-ek `@LogSpecifier` támogatását, a natív image megjegyzéseket és a korlátokat a <<common_core_coffee-grpc_quarkus,Quarkus extension (coffee-grpc-extension)>> szakasz írja le a coffee-grpc dokumentációban.

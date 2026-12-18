@@ -29,7 +29,8 @@ import io.grpc.Status.Code;
 
 /**
  * 
- * Forwarding server call to handle metrics. Handles response counter metrics.
+ * Forwarding server call to handle metrics. Handles the response counter metric: one per response message sent (since 4.0.0; earlier one per
+ * closed call).
  * 
  * @author czenczl
  * @author Imre Scheffer
@@ -78,17 +79,21 @@ public class MetricsServerCall<ReqT, RespT> extends ForwardingServerCall.SimpleF
         return super.getMethodDescriptor();
     }
 
+    /**
+     * Passes the response message to the delegate call, then increments the response counter. A message counts once the delegate accepted it
+     * (returned normally); this is not a confirmation that the client received it. A message the delegate rejects with an exception is not
+     * counted.
+     */
     @Override
     public void sendMessage(RespT message) {
         super.sendMessage(message);
+        metricBundle.getResponseCounter().increment();
     }
 
     @Override
     public void close(Status status, Metadata trailers) {
         // set status code for metric
         this.responseCode = status.getCode();
-        // inc response counter because communication close
-        metricBundle.getResponseCounter().increment();
         super.close(status, trailers);
     }
 
